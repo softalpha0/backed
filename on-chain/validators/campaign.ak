@@ -1175,12 +1175,7 @@ test fail_reject_at_zero_rejections_left() fail {
   run(
     datum,
     RejectRoot,
-    reject_tx(
-      datum,
-      VaultDatum { ..datum, pending: None },
-      29_999,
-      guardian_key,
-    ),
+    reject_tx(datum, rejected(datum), 29_999, guardian_key),
   )
 }
 

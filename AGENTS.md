@@ -4,13 +4,15 @@ Brief for the coding agent working in this repo. Read it fully before doing anyt
 
 ## 1. What we are building
 
-**Backed**: raise, lock and vest on Cardano.
+**Backed**: outcome-verified disbursement on Cardano. Three products on one shared core. Funds are released only when a checkable condition holds: time passed, an attribution root survived its dispute delay, or a goal was met.
 
-1. **Vesting engine (core).** Lock a token or stablecoin for one beneficiary and release it linearly between a start and an end time, with an optional cliff. The grantor can cancel a cancellable grant: the vested part goes to the beneficiary, the rest back to the grantor. A protocol fee is taken on every claim.
-2. **Crowdfunding on top.** A creator opens a campaign with a goal, an asset and a deadline. Backers contribute and receive receipt tokens. If the goal is missed by the deadline, every backer can refund. If it is met, the raised funds go into a vesting grant for the creator, not straight to the creator.
-3. **Milestone votes (only if layers 1 and 2 are done).** Backers vote with receipt tokens before each tranche, using the contracts-library DAO.
+1. **Vesting (core).** Lock a native token for one beneficiary and release it linearly between a start and an end time, with an optional cliff. The grantor can cancel a cancellable grant: the vested part goes to the beneficiary (minus the fee), the rest back to the grantor with no fee. A protocol fee is taken on every claim.
+2. **Campaign (incentives).** A sponsor funds a vault with a native token. An off-chain attribution script computes each user's cumulative entitlement from time-weighted holdings of a qualifying token per epoch. The operator posts a merkle-patricia-forestry root of the entitlements. A root becomes claimable only after a dispute delay. Users claim their entitlement minus what they already claimed, with a proof. The sponsor reclaims leftovers after end + grace. A page re-runs the attribution and checks that it matches the posted root.
+3. **Crowdfund + matching.** A creator opens a crowdfund with a goal, an asset and a deadline. Backers contribute and receive receipt tokens. If the goal is missed by the deadline, backers refund. If it is met, finalize creates a vesting grant to the creator through the existing vesting validator. A sponsor can lock matching funds against a crowdfund: on success they join the grant; on failure they return to the sponsor.
 
-**Done statement:** on preprod, a user with a Lace wallet can create a vesting grant and claim from it, and can create, back, refund and successfully finish a campaign whose funds then vest to the creator. All validators are tested and deployed.
+Shared core: one Settings instance (pause flag, fee rate, fee address), fee rate and fee address frozen into each instance at creation, native tokens only (no ada), and a unique state token per instance.
+
+**Done statement:** on preprod, a user with a Lace wallet can create a vesting grant and claim from it; a sponsor can fund an incentives campaign, the operator can post a root, a user can claim with a proof, and the sponsor can reclaim leftovers; and a creator can open a crowdfund that is backed, refunded or finalized into a vesting grant, with matching funds joining the grant or returning to the sponsor. All validators are tested and deployed.
 
 ## 2. Hackathon rules that constrain the work
 
@@ -44,33 +46,32 @@ Brief for the coding agent working in this repo. Read it fully before doing anyt
 
 Work in this order. Each layer must be fully working, tested and committed before starting the next.
 
-**Phase 0: read before writing (no code changes).**
-1. Read the scaffold: `on-chain/`, `off-chain/`, `devnet/`, the Justfiles, `.env` handling, the gift-card example and how it reads Settings through a reference input.
-2. Read the contracts-library linear vesting, Settings and DAO sources in `on-chain/build/packages/` and `off-chain/node_modules/@contracts-library/`.
-3. Report back in plain language:
-   - Can our vesting reuse the library's linear vesting directly, or do we need our own validator that follows its pattern? Does it support cancel and a fee?
-   - How will our validators read fee rate, fee address and the pause flag from Settings?
-   - The proposed datum, redeemer and parameters for each validator.
-4. **Stop and wait for Benjamin's approval of the design.**
+**Phase 0 before each product: read before writing (no code changes).**
+1. Read the code and library sources the product builds on (scaffold, contracts-library in `on-chain/build/packages/` and `off-chain/node_modules/@contracts-library/`, and any new library it needs).
+2. Report back in plain language: what can be reused and what must be written, how the validators read Settings, and the proposed datum, redeemer and parameters for each validator.
+3. **Stop and wait for Benjamin's approval of the design.**
 
-**Layer 1: vesting engine.** Validator, off-chain builders (create, claim, cancel), Aiken tests, devnet e2e test, minimal web page.
+**Layer 1: vesting.** Validator and Aiken tests (done). Off-chain builders (create, claim, cancel), CLI, devnet e2e test, minimal web page. The devnet e2e waits until Benjamin says the devnet is up.
 
-**Layer 2: crowdfunding.** One-shot campaign state token, receipt token minting policy, campaign validator (contribute, refund, finalize into a vesting grant), tests, devnet e2e, web pages.
+**Layer 2: campaign (incentives).** Phase 0 first. Vault validator with a state token, root posting with a dispute delay, claim with a merkle-patricia-forestry proof (`aiken-lang/merkle-patricia-forestry` v2.1.0), sponsor reclaim after end + grace, the off-chain attribution script, tests, devnet e2e, and a page that re-runs attribution and checks the root.
 
-**Layer 3 (optional): milestone votes with the DAO.** If it is not working by Saturday 12:00 Lagos, drop it.
+**Layer 3: crowdfund + matching.** Phase 0 first. Crowdfund state token, receipt tokens, contribute / refund / finalize into a vesting grant, matching funds that join the grant or return to the sponsor, tests, devnet e2e, web pages.
 
 **Last: preprod and polish.** Deploy, record addresses and policy IDs, write the README, add a one-command frontend and `.env.example`.
 
 ## 5. Security rules for every validator
 
-- **Double satisfaction:** identify each script UTxO by a unique state/NFT token. Check that exactly one input and one continuing output carry it, and match outputs to inputs explicitly.
+- **Double satisfaction:** identify each script UTxO by a unique state/NFT token. Check that exactly one input and one continuing output carry it, and match outputs to inputs explicitly. Payment outputs are chosen by index, tagged with the instance's id, and one output never counts for two payments.
 - **Minting:** policies may only mint or burn in the exact transaction shapes they are written for. Receipt tokens are minted only on contribute and burned only on refund. One-shot policies consume a specific UTxO.
-- **Time:** use the transaction validity range correctly, conservative on both sides: claim uses the lower bound, refund-after-deadline uses the lower bound > deadline.
-- **Rounding:** integer maths, always rounding in the protocol's favour. Fee and vested amounts must never exceed what is locked.
+- **Time:** use the transaction validity range correctly, conservative on both sides. "Not before T" uses the lower bound (claims, refund after the deadline, a root becoming claimable after its dispute delay, sponsor reclaim after end + grace). "Not after T" uses the upper bound (contributions before the deadline). An amount owed to someone other than the signer at the current time is computed at the bound that favours them (vesting cancel uses the upper bound).
+- **Rounding:** integer maths, always rounding in the protocol's favour. Fee, vested and claimed amounts must never exceed what is locked.
+- **Fees:** `fee_bps` (at most 500) and `fee_address` are read from Settings only at creation and frozen into the instance's datum.
+- **Settings and pause:** the pause flag blocks only creation and contributions. Claims, refunds, cancels, finalize and sponsor reclaims never read Settings, so no admin action can freeze or tax funds already locked.
+- **Assets:** native tokens only. Reject ada and our own state or receipt tokens as the locked asset.
+- **Merkle claims:** a claim pays at most `entitlement − already claimed` for the proven key, only against a root whose dispute delay has passed, and records the new claimed amount so it can never be claimed twice. Only the operator in the datum may post a root, and total claims can never exceed the vault.
 - Check the datum on continuing outputs: no field may change unless it is meant to.
 - Check that addresses receiving funds are the ones in the datum.
-- Respect the Settings pause flag on every action that moves funds out, except refunds when a campaign failed (backers must always be able to refund).
-- No oracle dependencies.
+- No price or data oracles. The only off-chain input is the operator's attribution root, bounded by the dispute delay, the vault balance and a public re-run of the attribution.
 
 ## 6. Tests
 

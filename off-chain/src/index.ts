@@ -7,5 +7,6 @@
 // environment variables, persisting the Settings deployment) live behind the
 // "backed-off-chain/node" subpath so they never reach a browser
 // bundle.
+export * from "./campaign.js";
 export * from "./contract.js";
 export * from "./settings.js";

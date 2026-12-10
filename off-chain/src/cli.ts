@@ -13,6 +13,7 @@ import {
   waitUntil,
 } from "./node.js";
 import { launchSettings } from "./settings.js";
+import { runVaultCommand } from "./vault-cli.js";
 
 // Runnable entry point for `just dev` / `npm start` and the Settings and gift
 // card commands. It submits real transactions when the blueprint is bundled and
@@ -25,6 +26,7 @@ import { launchSettings } from "./settings.js";
 //   npx tsx src/cli.ts pause | unpause         # propose + apply the pause flag
 //   npx tsx src/cli.ts create <name> <lovelace>
 //   npx tsx src/cli.ts redeem <createTxHash>
+//   npx tsx src/cli.ts vault-<command> ...       # see ./vault-cli.ts
 
 async function printStatus(): Promise<void> {
   if (!hasBundledBlueprint()) {
@@ -239,11 +241,19 @@ async function main(): Promise<void> {
       }
       await redeem(args[0]!);
       break;
-    default:
+    default: {
+      if (command.startsWith("vault-")) {
+        const deployment = loadDeployment();
+        if (deployment === null) {
+          throw new Error(`No Settings instance (${DEPLOYMENT_FILE} missing). Run settings-init.`);
+        }
+        if (await runVaultCommand(command, args, requireEnv(), deployment)) break;
+      }
       throw new Error(
         `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause | create | redeem",
+          "Use: status | settings-init | pause | unpause | create | redeem | vault-*",
       );
+    }
   }
 }
 

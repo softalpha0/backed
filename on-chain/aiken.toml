@@ -23,4 +23,11 @@ name = "input-output-hk/contracts-library-aiken"
 version = "v0.1.0"
 source = "github"
 
+# Declares stdlib v2 but resolves to the stdlib pinned above; its own test
+# suite passes against it.
+[[dependencies]]
+name = "aiken-lang/merkle-patricia-forestry"
+version = "v2.1.0"
+source = "github"
+
 [config]

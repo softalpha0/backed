@@ -21,6 +21,6 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Documents
 
-- [`backed.md`](backed.md): vesting grants (and, later, crowdfunding).
+- [`backed.md`](backed.md): vesting grants and incentive campaigns (and, later, crowdfunding).
 - [`giftcard.md`](giftcard.md): the gift-card example shipped with the
   generated project. Removed once vesting replaces it off-chain.

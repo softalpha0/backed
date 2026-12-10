@@ -9,8 +9,15 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
+import { CampaignContract } from "./campaign.js";
 import { GiftCardContract } from "./contract.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
+
+// The merkle tries, attribution and indexer history use Node built-ins, so
+// they are exported from here rather than from the package root.
+export * from "./attribution.js";
+export * from "./entitlements.js";
+export * from "./history.js";
 
 // Node-only helpers: reading configuration from the environment, persisting the
 // Settings deployment, and wiring up a provider + wallet. Importing this in a
@@ -226,6 +233,27 @@ export async function createGiftCardContractFromEnv(options: {
   });
 
   return { contract, settings, wallet, provider };
+}
+
+/**
+ * Wire up the provider, the wallet, the Settings instance in `deployment`, and
+ * the incentives `CampaignContract` bound to it.
+ */
+export async function createCampaignFromEnv(options: {
+  env: GiftCardEnv;
+  deployment: SettingsDeployment;
+}): Promise<{
+  campaign: CampaignContract;
+  settings: ProtocolSettings;
+  wallet: MeshWallet;
+  provider: ChainProvider;
+}> {
+  const { env, deployment } = options;
+  const { wallet, provider } = await createWalletFromEnv(env);
+  const network = await resolveNetwork(env, provider);
+  const settings = new ProtocolSettings({ provider, wallet, network, deployment });
+  const campaign = new CampaignContract({ provider, network, wallet, settings: settings.ref });
+  return { campaign, settings, wallet, provider };
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));

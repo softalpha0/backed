@@ -10,8 +10,10 @@ use cardano/transaction.{
 use contracts_library/authorization.{is_authorized}
 use grant.{
   BurnGrant, CancelGrant, Claim, CreateGrant, GrantDatum, GrantMintRedeemer,
-  GrantSpendRedeemer, fee_for, grant_id_from_seed, max_fee_bps, vested,
+  GrantSpendRedeemer, grant_id_from_seed, vested,
 }
+use fee.{fee_for, max_fee_bps}
+use payout.{address_is, distinct_outputs, pays}
 use helpers
 use protocol_settings.{BackedParams}
 
@@ -114,10 +116,7 @@ fn validate_create(
     // another grant's state token.
     datum.asset_policy != assets.ada_policy_id,
     datum.asset_policy != own_policy,
-    datum.fee_bps == params.fee_bps,
-    datum.fee_address == params.fee_address,
-    datum.fee_bps >= 0,
-    datum.fee_bps <= max_fee_bps,
+    fee.is_frozen_from(datum.fee_bps, datum.fee_address, params),
     // Exactly the scheduled total and the state token, plus any ada.
     assets.match(value, locked, >=),
   }
@@ -147,8 +146,8 @@ fn validate_claim(
     amount > 0,
     new_claimed <= vested(datum, now),
     distinct_outputs([(payout_ix, payout), (fee_ix, fee)]),
-    pays(tx.outputs, payout_ix, datum.beneficiary, datum, payout),
-    pays(tx.outputs, fee_ix, datum.fee_address, datum, fee),
+    pays_asset(tx.outputs, payout_ix, datum.beneficiary, datum, payout),
+    pays_asset(tx.outputs, fee_ix, datum.fee_address, datum, fee),
     if new_claimed == datum.total {
       burns_state_token(tx, own_policy, datum)
     } else {
@@ -182,50 +181,31 @@ fn validate_cancel(
     ),
     owed >= 0,
     distinct_outputs([(payout_ix, payout), (fee_ix, fee), (refund_ix, refund)]),
-    pays(tx.outputs, payout_ix, datum.beneficiary, datum, payout),
-    pays(tx.outputs, fee_ix, datum.fee_address, datum, fee),
-    pays(tx.outputs, refund_ix, datum.grantor, datum, refund),
+    pays_asset(tx.outputs, payout_ix, datum.beneficiary, datum, payout),
+    pays_asset(tx.outputs, fee_ix, datum.fee_address, datum, fee),
+    pays_asset(tx.outputs, refund_ix, datum.grantor, datum, refund),
     burns_state_token(tx, own_policy, datum),
   }
 }
 
 /// The output at `ix` pays at least `amount` of the grant's asset to `to`,
-/// tagged with the grant's id. Nothing is required when `amount` is zero.
-fn pays(
+/// tagged with the grant's id.
+fn pays_asset(
   outputs: List<Output>,
   ix: Int,
   to: Address,
   datum: GrantDatum,
   amount: Int,
 ) -> Bool {
-  if amount == 0 {
-    True
-  } else {
-    expect Some(Output { address, value, datum: tag, .. }) = list.at(outputs, ix)
-    and {
-      address == to,
-      tag == InlineDatum(datum.grant_id),
-      assets.quantity_of(value, datum.asset_policy, datum.asset_name) >= amount,
-    }
-  }
-}
-
-/// Payments of a non-zero amount each use their own output, so one output
-/// cannot be counted twice when two parties share an address.
-fn distinct_outputs(payments: List<(Int, Int)>) -> Bool {
-  let indices =
-    list.filter_map(
-      payments,
-      fn(payment) {
-        let (ix, amount) = payment
-        if amount > 0 {
-          Some(ix)
-        } else {
-          None
-        }
-      },
-    )
-  list.length(list.unique(indices)) == list.length(indices)
+  pays(
+    outputs,
+    ix,
+    address_is(to),
+    datum.grant_id,
+    datum.asset_policy,
+    datum.asset_name,
+    amount,
+  )
 }
 
 fn burns_state_token(

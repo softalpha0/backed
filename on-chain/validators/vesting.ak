@@ -1,37 +1,54 @@
 use aiken/collection/dict
 use aiken/collection/list
+use aiken/collection/pairs
 use aiken/interval.{Finite}
 use cardano/address.{Address, Script}
 use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{
-  InlineDatum, Input, Output, OutputReference, Transaction, find_input,
+  InlineDatum, Input, Output, OutputReference, Spend, Transaction, find_input,
   placeholder,
 }
 use contracts_library/authorization.{is_authorized}
-use grant.{
-  BurnGrant, CancelGrant, Claim, CreateGrant, GrantDatum, GrantMintRedeemer,
-  GrantSpendRedeemer, grant_id_from_seed, vested,
+use crowdfunding.{
+  Close, Contribute, CrowdfundSpendRedeemer, Finalize, registered_crowdfund,
 }
 use fee.{fee_for, max_fee_bps}
-use payout.{address_is, distinct_outputs, pays}
+use grant.{
+  BurnGrant, CancelGrant, Claim, CreateGrant, CreateGrantFromCrowdfund,
+  GrantDatum, GrantMintRedeemer, GrantSpendRedeemer, grant_id_from_seed, vested,
+}
 use helpers
+use payout.{address_is, distinct_outputs, pays}
 use protocol_settings.{BackedParams}
 
 // Linear vesting with a cliff, a protocol fee and an optional cancel.
 //
 // One script does both jobs: its mint handler creates and burns the per-grant
 // state token (policy id = this script's hash), and its spend handler guards
-// the locked tokens. Settings is read only when a grant is created; claim and
-// cancel depend on the grant's own datum alone, so no admin action can block
-// funds that are already locked.
+// the locked tokens. Settings is read only when a grant is created directly;
+// a grant created by finalizing a crowdfund takes its fee from the crowdfund,
+// and claim and cancel depend on the grant's own datum alone, so no admin
+// action can block funds that are already locked.
 
-validator vesting(settings_policy: PolicyId, settings_token_name: AssetName) {
+validator vesting(
+  settings_policy: PolicyId,
+  settings_token_name: AssetName,
+  registry_policy: PolicyId,
+) {
   mint(redeemer: GrantMintRedeemer, own_policy: PolicyId, tx: Transaction) {
     when redeemer is {
       CreateGrant { seed, out_ix } ->
         validate_create(
           settings_policy,
           settings_token_name,
+          seed,
+          out_ix,
+          own_policy,
+          tx,
+        )
+      CreateGrantFromCrowdfund { seed, out_ix } ->
+        validate_create_from_crowdfund(
+          registry_policy,
           seed,
           out_ix,
           own_policy,
@@ -53,7 +70,10 @@ validator vesting(settings_policy: PolicyId, settings_token_name: AssetName) {
     tx: Transaction,
   ) {
     expect Some(datum) = datum
-    expect Some(Input { output: own_output, .. }) = find_input(tx.inputs, own_ref)
+    expect Some(Input { output: own_output, .. }) = find_input(
+      tx.inputs,
+      own_ref,
+    )
     expect Script(own_policy) = own_output.address.payment_credential
     // Only UTxOs created through `CreateGrant` hold a state token.
     expect assets.quantity_of(own_output.value, own_policy, datum.grant_id) == 1
@@ -87,22 +107,82 @@ fn validate_create(
   tx: Transaction,
 ) -> Bool {
   let params = protocol_settings.read(tx, settings_policy, settings_token_name)
-  let grant_id = grant_id_from_seed(seed)
   expect Some(_) = find_input(tx.inputs, seed)
-  expect [Pair(minted_name, minted_quantity)] =
-    assets.tokens(tx.mint, own_policy) |> dict.to_pairs
-  expect Some(Output {
-    address,
-    value,
-    datum: InlineDatum(raw_datum),
-    reference_script: None,
-  }) = list.at(tx.outputs, out_ix)
-  expect datum: GrantDatum = raw_datum
-  let locked =
-    assets.from_asset(datum.asset_policy, datum.asset_name, datum.total)
-      |> assets.add(own_policy, grant_id, 1)
   and {
     !params.pause_protocol,
+    creates_grant(
+      seed,
+      out_ix,
+      own_policy,
+      tx,
+      fn(datum) { fee.is_frozen_from(datum.fee_bps, datum.fee_address, params) },
+    ),
+  }
+}
+
+fn validate_create_from_crowdfund(
+  registry_policy: PolicyId,
+  seed: OutputReference,
+  out_ix: Int,
+  own_policy: PolicyId,
+  tx: Transaction,
+) -> Bool {
+  let crowdfund_hash = registered_crowdfund(
+    tx.reference_inputs,
+    registry_policy,
+  )
+  expect Some(Input { output: crowdfund_utxo, .. }) = find_input(
+    tx.inputs,
+    seed,
+  )
+  // Only a crowdfund being finalized creates a grant this way, never one being
+  // contributed to or closed in the same transaction.
+  expect Some(raw_redeemer) = pairs.get_first(tx.redeemers, Spend(seed))
+  expect Finalize { .. }: CrowdfundSpendRedeemer = raw_redeemer
+  and {
+    crowdfund_utxo.address.payment_credential == Script(crowdfund_hash),
+    creates_grant(
+      seed,
+      out_ix,
+      own_policy,
+      tx,
+      fn(datum) { datum.fee_bps >= 0 && datum.fee_bps <= max_fee_bps },
+    ),
+  }
+}
+
+/// The checks every new grant needs: one state token named after `seed`, and
+/// a well-formed grant at `out_ix` holding exactly its total. `fee_ok` decides
+/// where the fee may come from.
+fn creates_grant(
+  seed: OutputReference,
+  out_ix: Int,
+  own_policy: PolicyId,
+  tx: Transaction,
+  fee_ok: fn(GrantDatum) -> Bool,
+) -> Bool {
+  let grant_id = grant_id_from_seed(seed)
+  expect [Pair(minted_name, minted_quantity)] = assets.tokens(
+    tx.mint,
+    own_policy,
+  )
+    |> dict.to_pairs
+  expect  
+      Some(Output {
+        address,
+        value,
+        datum: InlineDatum(raw_datum),
+        reference_script: None,
+      })
+    = list.at(tx.outputs, out_ix)
+  expect datum: GrantDatum = raw_datum
+  let locked = assets.from_asset(
+    datum.asset_policy,
+    datum.asset_name,
+    datum.total,
+  )
+    |> assets.add(own_policy, grant_id, 1)
+  and {
     minted_name == grant_id,
     minted_quantity == 1,
     address.payment_credential == Script(own_policy),
@@ -116,7 +196,7 @@ fn validate_create(
     // another grant's state token.
     datum.asset_policy != assets.ada_policy_id,
     datum.asset_policy != own_policy,
-    fee.is_frozen_from(datum.fee_bps, datum.fee_address, params),
+    fee_ok(datum),
     // Exactly the scheduled total and the state token, plus any ada.
     assets.match(value, locked, >=),
   }
@@ -227,18 +307,23 @@ fn continues(
   new_claimed: Int,
   amount: Int,
 ) -> Bool {
-  expect [continuing] =
-    list.filter(
-      outputs,
-      fn(output) {
-        assets.quantity_of(output.value, own_policy, datum.grant_id) > 0
-      },
-    )
-  let remaining =
-    assets.add(own_output.value, datum.asset_policy, datum.asset_name, -amount)
+  expect [continuing] = list.filter(
+    outputs,
+    fn(output) {
+      assets.quantity_of(output.value, own_policy, datum.grant_id) > 0
+    },
+  )
+  let remaining = assets.add(
+    own_output.value,
+    datum.asset_policy,
+    datum.asset_name,
+    -amount,
+  )
   and {
     continuing.address == own_output.address,
-    continuing.datum == InlineDatum(GrantDatum { ..datum, claimed: new_claimed }),
+    continuing.datum == InlineDatum(
+      GrantDatum { ..datum, claimed: new_claimed },
+    ),
     continuing.reference_script == None,
     assets.match(continuing.value, remaining, >=),
   }
@@ -350,6 +435,7 @@ fn run_create(tx: Transaction) -> Bool {
   vesting.mint(
     helpers.test_settings_policy,
     helpers.test_settings_token_name,
+    helpers.test_registry_policy,
     CreateGrant { seed: seed(), out_ix: 0 },
     vesting_hash,
     tx,
@@ -416,7 +502,9 @@ test fail_create_with_ada_as_asset() fail {
 }
 
 test fail_create_vesting_a_state_token() fail {
-  run_create(create_tx(GrantDatum { ..base_datum(), asset_policy: vesting_hash }))
+  run_create(
+    create_tx(GrantDatum { ..base_datum(), asset_policy: vesting_hash }),
+  )
 }
 
 test fail_create_with_fee_below_settings() fail {
@@ -428,8 +516,10 @@ test fail_create_with_fee_address_not_from_settings() fail {
 }
 
 test fail_create_with_fee_above_max() fail {
-  let params =
-    BackedParams { ..helpers.test_params(False), fee_bps: max_fee_bps + 1 }
+  let params = BackedParams {
+    ..helpers.test_params(False),
+    fee_bps: max_fee_bps + 1,
+  }
   run_create(
     Transaction {
       ..create_tx(GrantDatum { ..base_datum(), fee_bps: max_fee_bps + 1 }),
@@ -465,9 +555,7 @@ test fail_create_with_zero_total() fail {
 }
 
 test fail_create_with_end_not_after_start() fail {
-  run_create(
-    create_tx(GrantDatum { ..base_datum(), end: start, cliff: start }),
-  )
+  run_create(create_tx(GrantDatum { ..base_datum(), end: start, cliff: start }))
 }
 
 test fail_create_with_cliff_before_start() fail {
@@ -498,7 +586,8 @@ test fail_create_with_unscheduled_tokens() fail {
       outputs: [
         Output {
           ..grant_output(datum),
-          value: grant_value(datum, total) |> assets.add(token_policy, "junk", 1),
+          value: grant_value(datum, total)
+            |> assets.add(token_policy, "junk", 1),
         },
       ],
     },
@@ -545,9 +634,174 @@ test fail_burn_redeemer_minting_a_token() fail {
   vesting.mint(
     helpers.test_settings_policy,
     helpers.test_settings_token_name,
+    helpers.test_registry_policy,
     BurnGrant,
     vesting_hash,
-    Transaction { ..placeholder, mint: assets.from_asset(vesting_hash, gid(), 1) },
+    Transaction {
+      ..placeholder,
+      mint: assets.from_asset(vesting_hash, gid(), 1),
+    },
+  )
+}
+
+// --- create from a crowdfund ---------------------------------------------------
+
+fn crowdfund_input(script: ByteArray) -> Input {
+  Input {
+    output_reference: seed(),
+    output: Output {
+      address: address.from_script(script),
+      value: assets.from_lovelace(2_000_000)
+        |> assets.add(token_policy, token_name, total),
+      datum: InlineDatum(Void),
+      reference_script: None,
+    },
+  }
+}
+
+fn finalize_redeemer() -> Data {
+  let redeemer: Data = Finalize { grant_ix: 0 }
+  redeemer
+}
+
+/// Finalizing the registered crowdfund at `seed()` into the grant `datum`.
+fn from_crowdfund_tx(datum: GrantDatum) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [crowdfund_input(helpers.test_crowdfund_hash)],
+    reference_inputs: [helpers.mock_registry_input(helpers.test_crowdfund_hash)],
+    mint: assets.from_asset(vesting_hash, gid(), 1),
+    outputs: [grant_output(datum)],
+    redeemers: [Pair(Spend(seed()), finalize_redeemer())],
+  }
+}
+
+fn run_from_crowdfund(tx: Transaction) -> Bool {
+  vesting.mint(
+    helpers.test_settings_policy,
+    helpers.test_settings_token_name,
+    helpers.test_registry_policy,
+    CreateGrantFromCrowdfund { seed: seed(), out_ix: 0 },
+    vesting_hash,
+    tx,
+  )
+}
+
+fn non_cancellable() -> GrantDatum {
+  GrantDatum { ..base_datum(), cancellable: False }
+}
+
+test success_create_grant_from_crowdfund() {
+  run_from_crowdfund(from_crowdfund_tx(non_cancellable()))
+}
+
+test success_create_grant_from_crowdfund_while_paused() {
+  run_from_crowdfund(
+    from_crowdfund_tx(non_cancellable())
+      |> helpers.with_settings(True)
+      |> fn(tx) {
+          Transaction {
+            ..tx,
+            reference_inputs: [
+              helpers.mock_registry_input(helpers.test_crowdfund_hash),
+              ..tx.reference_inputs
+            ],
+          }
+        },
+  )
+}
+
+// The crowdfund froze its fee when it was created; a later Settings change
+// must not stop it from finalizing.
+test success_create_grant_from_crowdfund_with_fee_no_longer_in_settings() {
+  run_from_crowdfund(
+    from_crowdfund_tx(GrantDatum { ..non_cancellable(), fee_bps: 0 }),
+  )
+}
+
+test fail_grant_from_crowdfund_without_registry() fail {
+  run_from_crowdfund(
+    Transaction { ..from_crowdfund_tx(non_cancellable()), reference_inputs: [] },
+  )
+}
+
+test fail_grant_from_fake_crowdfund() fail {
+  run_from_crowdfund(
+    Transaction {
+      ..from_crowdfund_tx(non_cancellable()),
+      inputs: [
+        crowdfund_input(
+          #"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+        ),
+      ],
+    },
+  )
+}
+
+test fail_grant_from_crowdfund_registered_for_another_script() fail {
+  run_from_crowdfund(
+    Transaction {
+      ..from_crowdfund_tx(non_cancellable()),
+      reference_inputs: [helpers.mock_registry_input(vesting_hash)],
+    },
+  )
+}
+
+test fail_grant_from_crowdfund_without_spending_it() fail {
+  run_from_crowdfund(
+    Transaction {
+      ..from_crowdfund_tx(non_cancellable()),
+      inputs: [helpers.mock_input(helpers.mock_output_reference(7))],
+    },
+  )
+}
+
+test fail_grant_from_crowdfund_on_contribute() fail {
+  let contribute: Data = Contribute { amount: 1 }
+  run_from_crowdfund(
+    Transaction {
+      ..from_crowdfund_tx(non_cancellable()),
+      redeemers: [Pair(Spend(seed()), contribute)],
+    },
+  )
+}
+
+test fail_grant_from_crowdfund_on_close() fail {
+  let close: Data = Close
+  run_from_crowdfund(
+    Transaction {
+      ..from_crowdfund_tx(non_cancellable()),
+      redeemers: [Pair(Spend(seed()), close)],
+    },
+  )
+}
+
+test fail_grant_from_crowdfund_with_fee_above_max() fail {
+  run_from_crowdfund(
+    from_crowdfund_tx(
+      GrantDatum { ..non_cancellable(), fee_bps: max_fee_bps + 1 },
+    ),
+  )
+}
+
+test fail_grant_from_crowdfund_with_negative_fee() fail {
+  run_from_crowdfund(
+    from_crowdfund_tx(GrantDatum { ..non_cancellable(), fee_bps: -1 }),
+  )
+}
+
+test fail_grant_from_crowdfund_with_wrong_token_name() fail {
+  run_from_crowdfund(
+    Transaction {
+      ..from_crowdfund_tx(non_cancellable()),
+      mint: assets.from_asset(vesting_hash, "other", 1),
+    },
+  )
+}
+
+test fail_grant_from_crowdfund_with_zero_total() fail {
+  run_from_crowdfund(
+    from_crowdfund_tx(GrantDatum { ..non_cancellable(), total: 0 }),
   )
 }
 
@@ -569,16 +823,15 @@ fn claim_tx(datum: GrantDatum, amount: Int, now: Int) -> Transaction {
     payment(datum.beneficiary, amount - fee, datum.grant_id),
     payment(datum.fee_address, fee, datum.grant_id),
   ]
-  let outputs =
-    if new_claimed == datum.total {
-      pay
-    } else {
-      [grant_output(GrantDatum { ..datum, claimed: new_claimed }), ..pay]
-    }
+  let outputs = if new_claimed == datum.total {
+    pay
+  } else {
+    [grant_output(GrantDatum { ..datum, claimed: new_claimed }), ..pay]
+  }
   Transaction {
     ..placeholder,
     inputs: [grant_input(datum)],
-    outputs: outputs,
+    outputs,
     mint: if new_claimed == datum.total {
       assets.from_asset(vesting_hash, datum.grant_id, -1)
     } else {
@@ -591,15 +844,15 @@ fn claim_tx(datum: GrantDatum, amount: Int, now: Int) -> Transaction {
 
 fn run_claim(datum: GrantDatum, amount: Int, tx: Transaction) -> Bool {
   let new_claimed = datum.claimed + amount
-  let (payout_ix, fee_ix) =
-    if new_claimed == datum.total {
-      (0, 1)
-    } else {
-      (1, 2)
-    }
+  let (payout_ix, fee_ix) = if new_claimed == datum.total {
+    (0, 1)
+  } else {
+    (1, 2)
+  }
   vesting.spend(
     helpers.test_settings_policy,
     helpers.test_settings_token_name,
+    helpers.test_registry_policy,
     Some(datum),
     Claim { amount, payout_ix, fee_ix },
     own_ref(),
@@ -608,7 +861,7 @@ fn run_claim(datum: GrantDatum, amount: Int, tx: Transaction) -> Bool {
 }
 
 fn with_outputs(tx: Transaction, outputs: List<Output>) -> Transaction {
-  Transaction { ..tx, outputs: outputs }
+  Transaction { ..tx, outputs }
 }
 
 test success_claim_vested_half() {
@@ -628,7 +881,11 @@ test success_claim_second_tranche() {
 
 test success_final_claim_burns_state_token() {
   let datum = GrantDatum { ..base_datum(), claimed: half_vested }
-  run_claim(datum, total - half_vested, claim_tx(datum, total - half_vested, end))
+  run_claim(
+    datum,
+    total - half_vested,
+    claim_tx(datum, total - half_vested, end),
+  )
 }
 
 test success_claim_while_paused() {
@@ -759,6 +1016,7 @@ test fail_claim_payout_and_fee_share_one_output() fail {
   vesting.spend(
     helpers.test_settings_policy,
     helpers.test_settings_token_name,
+    helpers.test_registry_policy,
     Some(datum),
     Claim { amount: half_vested, payout_ix: 1, fee_ix: 1 },
     own_ref(),
@@ -774,6 +1032,7 @@ test fail_claim_without_continuing_output() fail {
   vesting.spend(
     helpers.test_settings_policy,
     helpers.test_settings_token_name,
+    helpers.test_registry_policy,
     Some(datum),
     Claim { amount: half_vested, payout_ix: 0, fee_ix: 1 },
     own_ref(),
@@ -793,13 +1052,12 @@ test fail_claim_continuing_with_changed_beneficiary() fail {
   let datum = base_datum()
   let tx = claim_tx(datum, half_vested, 6_000)
   expect [continuing, payout, fee] = tx.outputs
-  let hijacked =
-    Output {
-      ..continuing,
-      datum: InlineDatum(
-        GrantDatum { ..datum, claimed: half_vested, beneficiary: grantor() },
-      ),
-    }
+  let hijacked = Output {
+    ..continuing,
+    datum: InlineDatum(
+      GrantDatum { ..datum, claimed: half_vested, beneficiary: grantor() },
+    ),
+  }
   run_claim(datum, half_vested, tx |> with_outputs([hijacked, payout, fee]))
 }
 
@@ -807,11 +1065,10 @@ test fail_claim_continuing_with_changed_schedule() fail {
   let datum = base_datum()
   let tx = claim_tx(datum, half_vested, 6_000)
   expect [continuing, payout, fee] = tx.outputs
-  let rushed =
-    Output {
-      ..continuing,
-      datum: InlineDatum(GrantDatum { ..datum, claimed: half_vested, end: 6_000 }),
-    }
+  let rushed = Output {
+    ..continuing,
+    datum: InlineDatum(GrantDatum { ..datum, claimed: half_vested, end: 6_000 }),
+  }
   run_claim(datum, half_vested, tx |> with_outputs([rushed, payout, fee]))
 }
 
@@ -819,11 +1076,10 @@ test fail_claim_continuing_value_short() fail {
   let datum = base_datum()
   let tx = claim_tx(datum, half_vested, 6_000)
   expect [continuing, payout, fee] = tx.outputs
-  let drained =
-    Output {
-      ..continuing,
-      value: grant_value(datum, total - half_vested - 1),
-    }
+  let drained = Output {
+    ..continuing,
+    value: grant_value(datum, total - half_vested - 1),
+  }
   run_claim(datum, half_vested, tx |> with_outputs([drained, payout, fee]))
 }
 
@@ -831,12 +1087,11 @@ test fail_claim_continuing_to_other_address() fail {
   let datum = base_datum()
   let tx = claim_tx(datum, half_vested, 6_000)
   expect [continuing, payout, fee] = tx.outputs
-  let moved =
-    Output {
-      ..continuing,
-      address: address.from_script(vesting_hash)
-        |> address.with_delegation_key(beneficiary_key),
-    }
+  let moved = Output {
+    ..continuing,
+    address: address.from_script(vesting_hash)
+      |> address.with_delegation_key(beneficiary_key),
+  }
   run_claim(datum, half_vested, tx |> with_outputs([moved, payout, fee]))
 }
 
@@ -865,15 +1120,14 @@ test fail_claim_input_without_state_token() fail {
   // final claim that burns the real grant's token.
   let datum = GrantDatum { ..base_datum(), claimed: half_vested }
   let amount = total - half_vested
-  let fake =
-    Input {
-      output_reference: own_ref(),
-      output: Output {
-        ..grant_output(datum),
-        value: assets.from_lovelace(2_000_000)
-          |> assets.add(token_policy, token_name, amount),
-      },
-    }
+  let fake = Input {
+    output_reference: own_ref(),
+    output: Output {
+      ..grant_output(datum),
+      value: assets.from_lovelace(2_000_000)
+        |> assets.add(token_policy, token_name, amount),
+    },
+  }
   run_claim(
     datum,
     amount,
@@ -906,6 +1160,7 @@ fn run_cancel(datum: GrantDatum, tx: Transaction) -> Bool {
   vesting.spend(
     helpers.test_settings_policy,
     helpers.test_settings_token_name,
+    helpers.test_registry_policy,
     Some(datum),
     CancelGrant { payout_ix: 0, fee_ix: 1, refund_ix: 2 },
     own_ref(),
@@ -954,7 +1209,10 @@ test fail_cancel_without_grantor_signature() fail {
   let datum = base_datum()
   run_cancel(
     datum,
-    Transaction { ..cancel_tx(datum, 6_000), extra_signatories: [beneficiary_key] },
+    Transaction {
+      ..cancel_tx(datum, 6_000),
+      extra_signatories: [beneficiary_key],
+    },
   )
 }
 
@@ -1020,6 +1278,7 @@ test fail_cancel_payout_and_refund_share_one_output() fail {
   vesting.spend(
     helpers.test_settings_policy,
     helpers.test_settings_token_name,
+    helpers.test_registry_policy,
     Some(datum),
     CancelGrant { payout_ix: 0, fee_ix: 1, refund_ix: 0 },
     own_ref(),
@@ -1033,5 +1292,8 @@ test fail_cancel_payout_and_refund_share_one_output() fail {
 
 test fail_cancel_without_burning_state_token() fail {
   let datum = base_datum()
-  run_cancel(datum, Transaction { ..cancel_tx(datum, 6_000), mint: assets.zero })
+  run_cancel(
+    datum,
+    Transaction { ..cancel_tx(datum, 6_000), mint: assets.zero },
+  )
 }

@@ -16,6 +16,27 @@ pub const test_settings_policy =
 
 pub const test_settings_token_name = "settings"
 
+pub const test_registry_policy =
+  #"1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e"
+
+/// The crowdfund script hash the mock registry records.
+pub const test_crowdfund_hash =
+  #"cfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcf"
+
+/// The deployment registry UTxO as a reference input, recording
+/// `crowdfund_hash`.
+pub fn mock_registry_input(crowdfund_hash: ByteArray) -> Input {
+  Input {
+    output_reference: mock_output_reference(8),
+    output: Output {
+      address: address.from_script(test_registry_policy),
+      value: from_lovelace(2_000_000) |> add(test_registry_policy, #"", 1),
+      datum: InlineDatum(crowdfund_hash),
+      reference_script: None,
+    },
+  }
+}
+
 /// Fee rate the mock Settings publishes, in basis points.
 pub const test_fee_bps = 100
 

@@ -3,7 +3,6 @@ import {
   type BuiltTx,
   type Data,
   deserializeAddress,
-  deserializeDatum,
   guard,
   mConStr,
   mConStr0,
@@ -16,7 +15,6 @@ import {
   output,
   referenceInput,
   resolveScriptHash,
-  serializeAddressObj,
   spend,
   TxBuilder,
   type TxWallet,
@@ -42,6 +40,7 @@ import {
   LANGUAGE_VERSION,
   type SettingsRef,
 } from "./contract.js";
+import { readDatum } from "./plutus-json.js";
 import { chainTime, decodeSettings, MAX_FEE_BPS } from "./settings.js";
 
 // Framework-agnostic bindings for the `campaign` validator (an incentives
@@ -114,72 +113,20 @@ export function vaultDatumToData(d: VaultDatum): Data {
   ]);
 }
 
-type PlutusJson = {
-  constructor?: number | bigint;
-  fields?: PlutusJson[];
-  int?: number | bigint;
-  bytes?: string;
-};
-
-function field(value: PlutusJson | undefined, what: string): PlutusJson {
-  if (value === undefined) throw new Error(`Vault datum is missing ${what}`);
-  return value;
-}
-
-const bytes = (v: PlutusJson | undefined, what: string) => {
-  const b = field(v, what).bytes;
-  if (b === undefined) throw new Error(`Vault datum field ${what} is not bytes`);
-  return b;
-};
-
-const int = (v: PlutusJson | undefined, what: string) => {
-  const i = field(v, what).int;
-  if (i === undefined) throw new Error(`Vault datum field ${what} is not an integer`);
-  return BigInt(i);
-};
-
-/** Every JS object has a `constructor` property, so check its type. */
-const constr = (v: PlutusJson | undefined) => {
-  const c = v?.constructor;
-  return typeof c === "number" || typeof c === "bigint" ? Number(c) : null;
-};
-
-function decodeCredential(v: PlutusJson | undefined, what: string): Credential {
-  const hash = bytes(field(v, what).fields?.[0], what);
-  switch (constr(v)) {
-    case 0:
-      return { kind: "key", hash };
-    case 1:
-      return { kind: "script", hash };
-    default:
-      throw new Error(`Vault datum field ${what} is not a credential`);
-  }
-}
-
 /** Decode a vault UTxO's inline datum (CBOR hex). */
 export function decodeVaultDatum(datumCbor: string, networkId: number): VaultDatum {
-  const json = deserializeDatum<PlutusJson>(datumCbor);
-  if (constr(json) !== 0 || json.fields?.length !== 20) {
-    throw new Error("Not a VaultDatum");
-  }
-  const f = json.fields;
-  const address = (v: PlutusJson | undefined) =>
-    serializeAddressObj(field(v, "address") as never, networkId);
-  const pending =
-    constr(f[16]) === 0
-      ? (() => {
-          const p = field(f[16]!.fields?.[0], "pending");
-          return {
-            root: bytes(p.fields?.[0], "pending.root"),
-            claimableAt: Number(int(p.fields?.[1], "pending.claimable_at")),
-          };
-        })()
-      : null;
+  const { fields: f, bytes, int, address, credential, option } = readDatum(
+    datumCbor,
+    "VaultDatum",
+    20,
+    networkId,
+  );
+  const pending = option(f[16], "pending");
   return {
     vaultId: bytes(f[0], "vault_id"),
-    sponsor: address(f[1]),
-    operator: decodeCredential(f[2], "operator"),
-    guardian: decodeCredential(f[3], "guardian"),
+    sponsor: address(f[1], "sponsor"),
+    operator: credential(f[2], "operator"),
+    guardian: credential(f[3], "guardian"),
     rejectionsLeft: Number(int(f[4], "rejections_left")),
     asset: { policyId: bytes(f[5], "asset_policy"), assetName: bytes(f[6], "asset_name") },
     qualifying: {
@@ -193,10 +140,16 @@ export function decodeVaultDatum(datumCbor: string, networkId: number): VaultDat
     disputeDelay: Number(int(f[13], "dispute_delay")),
     grace: Number(int(f[14], "grace")),
     activeRoot: bytes(f[15], "active_root"),
-    pending,
+    pending:
+      pending === null
+        ? null
+        : {
+            root: bytes(pending.fields?.[0], "pending.root"),
+            claimableAt: Number(int(pending.fields?.[1], "pending.claimable_at")),
+          },
     claimedRoot: bytes(f[17], "claimed_root"),
     feeBps: Number(int(f[18], "fee_bps")),
-    feeAddress: address(f[19]),
+    feeAddress: address(f[19], "fee_address"),
   };
 }
 

@@ -11,6 +11,7 @@ import {
 
 import { CampaignContract } from "./campaign.js";
 import { GiftCardContract } from "./contract.js";
+import { CrowdfundContract, type RegistryDeployment } from "./crowdfund.js";
 import { chainTime, ProtocolSettings, type SettingsDeployment } from "./settings.js";
 
 // The merkle tries, attribution and indexer history use Node built-ins, so
@@ -184,6 +185,22 @@ export function saveDeployment(
 }
 
 /**
+ * Where the crowdfund registry deployment is persisted: its seed UTxO, public
+ * chain data like settings.json. Per network; a reset devnet needs a fresh
+ * `registry-init`.
+ */
+export const REGISTRY_FILE = "registry.json";
+
+export function loadRegistry(path = REGISTRY_FILE): RegistryDeployment | null {
+  if (!existsSync(path)) return null;
+  return JSON.parse(readFileSync(path, "utf-8")) as RegistryDeployment;
+}
+
+export function saveRegistry(registry: RegistryDeployment, path = REGISTRY_FILE): void {
+  writeFileSync(path, `${JSON.stringify(registry, null, 2)}\n`);
+}
+
+/**
  * Wire up a provider (Yaci devnet or Demeter, per the environment) and a
  * mnemonic-backed MeshWallet. The wallet is initialized and ready to use.
  */
@@ -254,6 +271,34 @@ export async function createCampaignFromEnv(options: {
   const settings = new ProtocolSettings({ provider, wallet, network, deployment });
   const campaign = new CampaignContract({ provider, network, wallet, settings: settings.ref });
   return { campaign, settings, wallet, provider };
+}
+
+/**
+ * Wire up the provider, the wallet, the Settings instance in `deployment`, and
+ * the `CrowdfundContract` bound to it and to `registry`.
+ */
+export async function createCrowdfundFromEnv(options: {
+  env: GiftCardEnv;
+  deployment: SettingsDeployment;
+  registry: RegistryDeployment;
+}): Promise<{
+  crowdfund: CrowdfundContract;
+  settings: ProtocolSettings;
+  wallet: MeshWallet;
+  provider: ChainProvider;
+}> {
+  const { env, deployment, registry } = options;
+  const { wallet, provider } = await createWalletFromEnv(env);
+  const network = await resolveNetwork(env, provider);
+  const settings = new ProtocolSettings({ provider, wallet, network, deployment });
+  const crowdfund = new CrowdfundContract({
+    provider,
+    network,
+    wallet,
+    settings: settings.ref,
+    registry,
+  });
+  return { crowdfund, settings, wallet, provider };
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));

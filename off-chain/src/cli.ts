@@ -14,6 +14,7 @@ import {
 } from "./node.js";
 import { launchSettings } from "./settings.js";
 import { runVaultCommand } from "./vault-cli.js";
+import { runCrowdfundCommand } from "./crowdfund-cli.js";
 
 // Runnable entry point for `just dev` / `npm start` and the Settings and gift
 // card commands. It submits real transactions when the blueprint is bundled and
@@ -27,6 +28,7 @@ import { runVaultCommand } from "./vault-cli.js";
 //   npx tsx src/cli.ts create <name> <lovelace>
 //   npx tsx src/cli.ts redeem <createTxHash>
 //   npx tsx src/cli.ts vault-<command> ...       # see ./vault-cli.ts
+//   npx tsx src/cli.ts crowdfund-<command> ...   # see ./crowdfund-cli.ts
 
 async function printStatus(): Promise<void> {
   if (!hasBundledBlueprint()) {
@@ -242,16 +244,17 @@ async function main(): Promise<void> {
       await redeem(args[0]!);
       break;
     default: {
-      if (command.startsWith("vault-")) {
+      if (command.startsWith("vault-") || command.startsWith("crowdfund-")) {
         const deployment = loadDeployment();
         if (deployment === null) {
           throw new Error(`No Settings instance (${DEPLOYMENT_FILE} missing). Run settings-init.`);
         }
         if (await runVaultCommand(command, args, requireEnv(), deployment)) break;
+        if (await runCrowdfundCommand(command, args, requireEnv(), deployment)) break;
       }
       throw new Error(
         `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause | create | redeem | vault-*",
+          "Use: status | settings-init | pause | unpause | create | redeem | vault-* | crowdfund-*",
       );
     }
   }

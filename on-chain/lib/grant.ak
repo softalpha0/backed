@@ -30,6 +30,10 @@ pub type GrantDatum {
 pub type GrantMintRedeemer {
   CreateGrant { seed: OutputReference, out_ix: Int }
   BurnGrant
+  /// Create the grant of a crowdfund being finalized. `seed` is the crowdfund
+  /// UTxO; the crowdfund validator checks every field of the grant, including
+  /// the fee it froze at its own creation, so Settings is not read here.
+  CreateGrantFromCrowdfund { seed: OutputReference, out_ix: Int }
 }
 
 /// Output indices point at the outputs that pay this grant's parties, so no

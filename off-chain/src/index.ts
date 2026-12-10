@@ -9,4 +9,6 @@
 // bundle.
 export * from "./campaign.js";
 export * from "./contract.js";
+export * from "./crowdfund.js";
 export * from "./settings.js";
+export * from "./vesting.js";

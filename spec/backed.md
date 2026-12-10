@@ -1,16 +1,17 @@
 # Backed protocol
 
-Funds are released only when a checkable condition holds. Two validators are
-specified here:
+Funds are released only when a checkable condition holds. The validators:
 
 - `vesting`: lock a native token for one beneficiary and release it linearly
   between a start and an end time, with an optional cliff.
 - `campaign`: a sponsor funds a vault; users claim cumulative entitlements
   proven against a merkle-patricia-forestry root posted by an operator and
   claimable only after a dispute delay.
-
-Crowdfunding with matching builds on `vesting` and will be specified here when
-it is implemented.
+- `crowdfund`: backers fund a goal before a deadline and receive receipt
+  tokens; a missed goal is refunded, a met goal becomes a `vesting` grant to
+  the creator, together with any sponsor's matching funds.
+- `registry`: records the `crowdfund` script hash once, so `vesting` can
+  recognise genuine crowdfunds.
 
 ## Actors
 
@@ -23,6 +24,10 @@ it is implemented.
 | Operator    | Runs the attribution and posts entitlement roots.                       |
 | Guardian    | May reject a pending root during its dispute delay, a limited number of times. |
 | Claimer     | A payment key with an entitlement in the active root.                   |
+| Creator     | Opens a crowdfund; beneficiary of its grant on success.                 |
+| Backer      | Contributes to a crowdfund; holds receipts, refunded on failure.        |
+| Matcher     | A sponsor locking a lump sum against a crowdfund.                       |
+| Deployer    | Mints the registry once, recording the crowdfund script hash.           |
 
 ## Assets
 
@@ -38,6 +43,14 @@ it is implemented.
   own tokens.
 - **Qualifying asset**: the token whose holdings earn rewards. Recorded in the
   datum for the attribution; never moved by the protocol.
+- **Crowdfund state token**: one per crowdfund, under the `crowdfund` policy,
+  named `crowdfund_id` (32 bytes) with the same derivation from a seed UTxO.
+- **Receipt token**: fungible, under the `crowdfund` policy, named
+  `receipt_name(crowdfund_id)` = the id's first 28 bytes (unique per
+  crowdfund, and never equal to a 32-byte state token name). One per unit
+  contributed; transferable.
+- **Registry token**: one per deployment, named `""` under the `registry`
+  policy, locked forever at the `registry` address.
 
 ## Settings
 
@@ -46,15 +59,32 @@ input. The settings NFT is fixed by validator parameters. Its value is
 `ProtocolSettings { params: BackedParams { pause_protocol: Bool, fee_bps: Int,
 fee_address: Address } }`.
 
-Settings is read **only when an instance is created, and when a vault is
-funded**. The fee rate and fee address are copied into the instance's datum.
-Claim, cancel, root posting, activation, rejection and reclaim never read
-Settings, so no admin action (pausing, changing the fee) can block or change
-existing grants or vaults.
+Settings is read **only when an instance is created, when a vault is funded,
+and when a crowdfund is contributed to or matched**. The fee rate and fee
+address are copied into the instance's datum. Claim, cancel, root posting,
+activation, rejection, reclaim, refund, return of matching, finalize and close
+never read Settings, so no admin action (pausing, changing the fee) can block
+or change existing grants, vaults or crowdfunds. A crowdfund's grant takes the
+fee frozen in the crowdfund, not the one in Settings at finalize.
+
+## Deployment order
+
+`vesting` must recognise `crowdfund`, and `crowdfund` must know `vesting`; a
+script's hash covers its parameters, so the two cannot name each other
+directly. They are derived in this order:
+
+1. `registry(seed)`: its policy id depends only on a seed UTxO.
+2. `vesting(settings_policy, settings_token_name, registry_policy)`.
+3. `crowdfund(settings_policy, settings_token_name, vesting_hash)`.
+4. The registry token is minted with the `crowdfund` hash as its datum.
+
+Anyone can re-derive the three hashes from the seed and Settings and check the
+registry datum.
 
 ## Validator `vesting` (mint + spend)
 
-Parameters: `settings_policy: PolicyId`, `settings_token_name: AssetName`.
+Parameters: `settings_policy: PolicyId`, `settings_token_name: AssetName`,
+`registry_policy: PolicyId`.
 
 Datum `GrantDatum` (times in POSIX ms):
 
@@ -87,6 +117,18 @@ Datum `GrantDatum` (times in POSIX ms):
 
 Every quantity under the policy is −1. When a token may be burned is decided by
 the spend rules.
+
+### Mint: `CreateGrantFromCrowdfund { seed, out_ix }`
+
+Creates the grant of a crowdfund being finalized. Settings is not read.
+
+- The registry token is in a reference input; its datum is the `crowdfund`
+  hash.
+- `seed` is spent from that script's address, and its spend redeemer is
+  `Finalize` (not `Contribute`, `Close` or any other).
+- The same grant checks as `CreateGrant`, except the fee: `0 ≤ fee_bps ≤ 500`.
+  Every other grant field is checked by the crowdfund's `Finalize`, including
+  the fee it froze at its own creation.
 
 ### Spend
 
@@ -224,6 +266,105 @@ script addresses (pools, other contracts) earn nothing. The history is read
 from the chain indexer, so anyone can re-run it and compare the root with the
 one posted.
 
+## Validator `registry` (mint)
+
+Parameter: `seed: OutputReference`.
+
+- Mint (redeemer `out_ix: Int`): `seed` is spent; exactly one token named `""`
+  is minted; output `out_ix` is at the script's own payment credential, holds
+  the token, has no reference script, and an inline datum of 28 bytes (the
+  `crowdfund` hash).
+- Spend: always fails. The record can never be changed or removed.
+
+## Validator `crowdfund` (mint + spend)
+
+Parameters: `settings_policy: PolicyId`, `settings_token_name: AssetName`,
+`vesting_hash: ScriptHash`.
+
+Datum `CrowdfundDatum` (times in POSIX ms):
+
+| Field                          | Meaning                                                  |
+|--------------------------------|----------------------------------------------------------|
+| `crowdfund_id`                 | State token name                                         |
+| `creator`                      | Address; beneficiary and grantor of the grant            |
+| `asset_policy`, `asset_name`   | The token raised                                         |
+| `goal`                         | Backer contributions needed (matching does not count)    |
+| `deadline`                     | Contributions close before it; refunds and finalize open at it |
+| `raised`                       | Backer contributions held; equals the receipts outstanding |
+| `vest_cliff`, `vest_duration`  | The grant vests from `deadline`, cliff at `deadline + vest_cliff`, end at `deadline + vest_duration` |
+| `matching`                     | `Option<Matching { sponsor: Address, amount }>`          |
+| `fee_bps`, `fee_address`       | Fee, copied from Settings at creation and into the grant |
+
+### Mint: `CreateCrowdfund { seed, out_ix }`
+
+- `seed` is spent; exactly one token, named `crowdfund_id(seed)`, is minted.
+- Output `out_ix` is at the script's payment credential, has no reference
+  script, holds the state token plus ada and nothing else, and an inline datum
+  with `crowdfund_id = crowdfund_id(seed)`, an asset that is not ada, not a
+  `crowdfund` token and not a `vesting` token, `goal > 0`,
+  `deadline >` the validity range's upper bound, `raised = 0`, no matching,
+  `vest_duration > 0`, `0 ≤ vest_cliff ≤ vest_duration`, and `fee_bps`,
+  `fee_address` equal to Settings with `0 ≤ fee_bps ≤ 500`.
+- Settings `pause_protocol` is `False`.
+
+Everything `vesting` will require of the grant is checked here, so a crowdfund
+that meets its goal can always be finalized.
+
+### Mint: `Receipts { crowdfund_id }`
+
+The only token minted or burned under the policy is
+`receipt_name(crowdfund_id)`, and an input holding that crowdfund's state token
+is spent. That input's spend handler fixes the exact amount.
+
+### Mint: `BurnCrowdfund`
+
+Every quantity under the policy is −1 and every name is 32 bytes long (state
+tokens only, never receipts).
+
+### Spend
+
+The spent UTxO must hold its own state token. Each redeemer fixes the receipts
+minted for this crowdfund: `+amount` for `Contribute`, `−amount` for `Refund`,
+0 for `Match` and `ReturnMatching`. `Finalize` and `Close` burn the state
+token, so the mint redeemer is `BurnCrowdfund`, which cannot touch receipts.
+Where a continuing output is required, it is the one output holding the state
+token, at the same address, with no reference script, the datum given, and
+the input value with the asset changed by the stated amount (ada may only
+grow, no other token may be added).
+
+**`Contribute { amount }`**: Settings is not paused; `amount > 0`; the
+**upper** bound is before `deadline`; `amount` receipts are minted. Datum:
+`raised + amount`. Asset `+amount`.
+
+**`Match { sponsor, amount }`**: Settings is not paused; no matching yet;
+`amount > 0`; the upper bound is before `deadline`; `sponsor`'s payment
+credential authorizes. Datum: `matching = Some(Matching { sponsor, amount })`.
+Asset `+amount`.
+
+**`Refund { amount }`**: the **lower** bound is at or after `deadline`;
+`raised < goal`; `0 < amount ≤ raised`; `amount` receipts are burned. Datum:
+`raised − amount`. Asset `−amount`. Whoever burns the receipts takes the
+tokens.
+
+**`ReturnMatching { payout_ix }`**: anyone; the lower bound is at or after
+`deadline`; `raised < goal`; matching is `Some(m)`. Output `payout_ix` pays
+`m.amount` to `m.sponsor`, tagged with `crowdfund_id`. Datum: `matching =
+None`. Asset `−m.amount`.
+
+**`Finalize { grant_ix }`**: anyone; the lower bound is at or after
+`deadline`; `raised ≥ goal`; the state token is burned. Output `grant_ix` is
+at the `vesting` script address (no stake credential), holds at least
+`total = raised + matched` of the asset, and has the inline datum
+`GrantDatum { grant_id: token_name_from_ref(this UTxO), grantor: creator,
+beneficiary: creator, asset, total, claimed: 0, start: deadline, cliff:
+deadline + vest_cliff, end: deadline + vest_duration, cancellable: False,
+fee_bps, fee_address }`. Exactly one `vesting` token named `grant_id` is
+minted (by `CreateGrantFromCrowdfund`, which also fixes the grant's value).
+
+**`Close`**: the creator's payment credential authorizes; the lower bound is
+at or after `deadline`; `raised = 0` (every backer refunded; `goal > 0`, so it
+was missed); no matching left; the state token is burned.
+
 ## Transactions
 
 | Transaction | Inputs | Reference inputs | Mint | Outputs |
@@ -236,6 +377,14 @@ one posted.
 | Post / activate / reject root | vault UTxO | — | — | continuing vault |
 | Claim from vault | vault UTxO | — | — | continuing vault, payout, fee |
 | Reclaim | vault UTxO | — | −1 state token (`BurnVault`) | payout |
+| Deploy registry | deployer's seed | — | +1 registry token | registry UTxO |
+| Create crowdfund | creator's seed | Settings | +1 state token (`CreateCrowdfund`) | crowdfund UTxO |
+| Contribute | crowdfund UTxO + funding | Settings | +amount receipts (`Receipts`) | continuing crowdfund, receipts to the backer |
+| Match | crowdfund UTxO + funding | Settings | — | continuing crowdfund |
+| Refund | crowdfund UTxO + receipts | — | −amount receipts (`Receipts`) | continuing crowdfund, tokens to the backer |
+| Return matching | crowdfund UTxO | — | — | continuing crowdfund, payout |
+| Finalize | crowdfund UTxO | registry | −1 state token (`BurnCrowdfund`), +1 grant token (`CreateGrantFromCrowdfund`) | grant UTxO |
+| Close | crowdfund UTxO | — | −1 state token (`BurnCrowdfund`) | — |
 
 ## Invariants
 
@@ -255,6 +404,14 @@ one posted.
    dispute delay; the guardian can reject at most `rejections_left` times.
 8. **Claims.** A key receives at most its entitlement in the active root, in
    total, across all claims; the vault pays out at most what it holds.
+9. **Receipts.** Outstanding receipts of a crowdfund equal its `raised`: they
+   are minted only by `Contribute` and burned only by `Refund`, one per unit.
+10. **Outcome.** Before the deadline funds only come in. After it, exactly one
+    of two things can happen: the goal was missed and backers and the sponsor
+    get back exactly what they put in, or it was met and everything becomes
+    one non-cancellable grant to the creator, with the fee frozen at creation.
+11. **Registry.** The crowdfund hash `vesting` trusts is fixed at deployment
+    and can never change.
 
 ## Out of scope / limitations
 
@@ -266,3 +423,10 @@ one posted.
 - Attribution covers payment keys only.
 - The operator's root is trusted within its bounds: the dispute delay, the
   guardian's rejections, the vault balance and the public re-run.
+- One contribution or refund per crowdfund per block: they spend the same
+  crowdfund UTxO.
+- One matching sponsor per crowdfund, as a lump sum. A creator can contribute
+  to their own crowdfund to reach the goal and capture the matching; sponsors
+  choose which crowdfunds to match.
+- Receipts of a successful crowdfund cannot be burned; they stay with their
+  holders.

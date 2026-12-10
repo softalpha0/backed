@@ -113,7 +113,7 @@ async function poll<T>(
     const launch = await launchSettings({ ...settingsInput, applyDelay: 0 });
     await waitForTx(provider, await signAndSubmit(launch.built));
     const settings = new ProtocolSettings({ ...settingsInput, deployment: launch.deployment });
-    expect(await settings.read()).toEqual({ paused: false, pending: null });
+    expect(await settings.read()).toMatchObject({ paused: false, pending: null });
 
     const contract = new GiftCardContract({
       provider,
@@ -127,7 +127,7 @@ async function poll<T>(
       await waitForTx(provider, await signAndSubmit(proposal.built));
       await waitUntil(provider, proposal.applyAfter);
       await waitForTx(provider, await signAndSubmit(await settings.apply()));
-      expect(await settings.read()).toEqual({ paused, pending: null });
+      expect(await settings.read()).toMatchObject({ paused, pending: null });
     };
 
     // Create: mint a unique token and lock 5 ADA at the redeem script address.

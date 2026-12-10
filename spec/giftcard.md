@@ -13,7 +13,7 @@ token. They do not restrict *who* redeems it.
 
 An **admin** can **pause** the protocol through a Settings instance of the
 [contracts-library](https://github.com/input-output-hk/contracts-library)
-(beta). It holds one value, `pause_protocol: Bool`. While it is `True`, no gift
+(beta). Of its value (see `backed.md`) the gift card reads only `pause_protocol: Bool`. While it is `True`, no gift
 card can be redeemed; creating gift cards is unaffected.
 
 ## Actors
@@ -67,8 +67,8 @@ can be recovered from the UTxO. The redeemer is unit.
 Rule: the locked UTxO can be spent only if the same transaction burns exactly
 `-1` of `token_name` under `policy_id`, and nothing else under that policy.
 In addition, a reference input must hold the settings NFT with an inline
-`SettingsDatum` whose `current` value is `ProtocolSettings { pause_protocol }`,
-and `pause_protocol` must be `False`.
+`SettingsDatum` whose `current` value is `ProtocolSettings { params }`,
+and `params.pause_protocol` must be `False`.
 
 ### Settings (contracts-library)
 
@@ -78,7 +78,7 @@ UTxO, the credentials allowed to propose and apply changes (both the admin's
 key here), an `apply_delay` in ms, and the token name `settings`.
 
 - Its datum is `SettingsDatum { current, next, next_apply }`; `current` is
-  `ProtocolSettings { pause_protocol: Bool }` (`Constr 0 [Bool]`).
+  `ProtocolSettings { params: BackedParams }` (see `backed.md`).
 - **Propose** writes a new value to `next`, with `next_apply` at least
   `apply_delay` after the transaction's validity range.
 - **Apply** moves `next` to `current` once `next_apply` has passed.

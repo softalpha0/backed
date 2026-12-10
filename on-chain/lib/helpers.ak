@@ -1,10 +1,10 @@
-use cardano/address
+use cardano/address.{Address}
 use cardano/assets.{add, from_lovelace, zero}
 use cardano/transaction.{
   InlineDatum, Input, NoDatum, Output, OutputReference, Transaction,
 }
 use contracts_library/settings/types.{SettingsDatum}
-use protocol_settings.{ProtocolSettings}
+use protocol_settings.{BackedParams, ProtocolSettings}
 
 pub const test_token_name = "hello world"
 
@@ -15,6 +15,15 @@ pub const test_settings_policy =
   #"11111111111111111111111111111111111111111111111111111111"
 
 pub const test_settings_token_name = "settings"
+
+/// Fee rate the mock Settings publishes, in basis points.
+pub const test_fee_bps = 100
+
+pub fn test_fee_address() -> Address {
+  address.from_verification_key(
+    #"fefefefefefefefefefefefefefefefefefefefefefefefefefefefe",
+  )
+}
 
 pub fn mock_output_reference(index: Int) -> OutputReference {
   OutputReference {
@@ -39,9 +48,9 @@ pub fn mock_input(output_reference: OutputReference) -> Input {
 }
 
 /// The Settings UTxO as a reference input: the settings NFT plus ADA, with
-/// `pause_protocol` as the current value.
-pub fn mock_settings_input(pause_protocol: Bool) -> Input {
-  let current: Data = ProtocolSettings { pause_protocol }
+/// `params` as the current value.
+pub fn mock_settings_input_with(params: BackedParams) -> Input {
+  let current: Data = ProtocolSettings { params }
   Input {
     output_reference: mock_output_reference(9),
     output: Output {
@@ -52,6 +61,19 @@ pub fn mock_settings_input(pause_protocol: Bool) -> Input {
       reference_script: None,
     },
   }
+}
+
+/// The default test parameters, with the given pause flag.
+pub fn test_params(pause_protocol: Bool) -> BackedParams {
+  BackedParams {
+    pause_protocol,
+    fee_bps: test_fee_bps,
+    fee_address: test_fee_address(),
+  }
+}
+
+pub fn mock_settings_input(pause_protocol: Bool) -> Input {
+  mock_settings_input_with(test_params(pause_protocol))
 }
 
 /// A transaction carrying the Settings UTxO as a reference input.

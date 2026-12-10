@@ -31,10 +31,11 @@ dev: _install
     npm run start
 
 # Launch the Settings instance (pause_protocol = false), owned by your wallet's
-# key, and save it to settings.json. Gift cards are bound to it. <delay> is the
-# minimum ms between proposing a change and applying it.
-settings-init delay="0": _install
-    npx tsx src/cli.ts settings-init {{delay}}
+# key, and save it to settings.json. Validators are bound to it. <delay> is the
+# minimum ms between proposing a change and applying it; <fee_bps> is the
+# protocol fee new grants copy (0..500), paid to your wallet's address.
+settings-init delay="0" fee_bps="0": _install
+    npx tsx src/cli.ts settings-init {{delay}} {{fee_bps}}
 
 # Pause the protocol: propose pause_protocol = true, then apply it.
 pause: _install

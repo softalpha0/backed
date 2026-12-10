@@ -21,7 +21,7 @@ import { launchSettings } from "./settings.js";
 // runs (the npm "pre" hooks call scripts/bundle-blueprint.mjs).
 //
 //   npm start                                 # status: blueprint + env + settings
-//   npx tsx src/cli.ts settings-init [delayMs] # launch the Settings instance
+//   npx tsx src/cli.ts settings-init [delayMs] [feeBps] # launch Settings
 //   npx tsx src/cli.ts pause | unpause         # propose + apply the pause flag
 //   npx tsx src/cli.ts create <name> <lovelace>
 //   npx tsx src/cli.ts redeem <createTxHash>
@@ -58,6 +58,7 @@ async function printStatus(): Promise<void> {
   try {
     const state = await settings.read();
     console.log(`Settings: pause_protocol = ${state.paused}`);
+    console.log(`  fee: ${state.feeBps} bps to ${state.feeAddress}`);
     if (state.pending) {
       const at = new Date(state.pending.applyAfter).toISOString();
       console.log(`  pending: pause_protocol = ${state.pending.paused} (apply after ${at})`);
@@ -96,7 +97,7 @@ async function connect() {
   return createGiftCardContractFromEnv({ env, deployment });
 }
 
-async function settingsInit(applyDelay: number): Promise<void> {
+async function settingsInit(applyDelay: number, feeBps: number): Promise<void> {
   const env = requireEnv();
   const { wallet, provider } = await createWalletFromEnv(env);
 
@@ -112,6 +113,7 @@ async function settingsInit(applyDelay: number): Promise<void> {
     wallet,
     network: await resolveNetwork(env, provider),
     applyDelay,
+    params: { feeBps },
   });
   await built.sign();
   await built.submit();
@@ -119,7 +121,8 @@ async function settingsInit(applyDelay: number): Promise<void> {
   await waitForTx(provider, txHash, address);
   saveDeployment(deployment);
 
-  console.log("Settings launched with pause_protocol = false.");
+  console.log(`Settings launched with pause_protocol = false, fee = ${feeBps} bps.`);
+  console.log(`  fees go to ${address}`);
   console.log(`  tx: ${txHash}`);
   console.log(`  saved to ${DEPLOYMENT_FILE}; gift cards are bound to it.`);
 }
@@ -211,10 +214,11 @@ async function main(): Promise<void> {
       break;
     case "settings-init": {
       const delay = Number(args[0] ?? "0");
+      const feeBps = Number(args[1] ?? "0");
       if (!Number.isSafeInteger(delay) || delay < 0) {
-        throw new Error("usage: settings-init [applyDelayMs]");
+        throw new Error("usage: settings-init [applyDelayMs] [feeBps]");
       }
-      await settingsInit(delay);
+      await settingsInit(delay, feeBps);
       break;
     }
     case "pause":

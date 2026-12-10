@@ -1,3 +1,4 @@
+use cardano/address.{Address}
 use cardano/assets.{AssetName, PolicyId}
 use cardano/transaction.{Transaction}
 use contracts_library/settings/utils.{get_settings_datum}
@@ -11,17 +12,23 @@ use contracts_library/settings/utils.{get_settings_datum}
 //   just -f off-chain/Justfile pause           # set pause_protocol = true
 //   just -f off-chain/Justfile unpause         # set pause_protocol = false
 //
-// The gift card is bound to that deployment's settings NFT through the
-// `redeem` validator's parameters.
+// Validators are bound to that deployment's settings NFT through their
+// parameters.
 
 /// The protocol-wide settings stored in the contracts-library Settings UTxO
-/// (its datum's `current` field). A single-field record encodes as
-/// `Constr(0, [_])`, the shape the library's `settings_typed` validator
-/// requires (the variant this project deploys). To hold more settings, wrap
-/// them in that single field (e.g. `ProtocolSettings { params: Params }`), or
-/// build your own Settings validator with contracts-library-aiken.
+/// (its datum's `current` field). The `settings_typed` validator only accepts
+/// a single-field record (`Constr(0, [_])`), so the parameters are wrapped.
 pub type ProtocolSettings {
+  params: BackedParams,
+}
+
+/// `fee_bps` and `fee_address` are copied into each grant when it is created,
+/// so later changes never affect existing grants. The Settings validator only
+/// checks the shape of this value: readers must bound-check `fee_bps`.
+pub type BackedParams {
   pause_protocol: Bool,
+  fee_bps: Int,
+  fee_address: Address,
 }
 
 /// Read the settings from the transaction's reference input that holds the
@@ -32,8 +39,8 @@ pub fn read(
   tx: Transaction,
   settings_policy: PolicyId,
   settings_token_name: AssetName,
-) -> ProtocolSettings {
+) -> BackedParams {
   let datum = get_settings_datum(tx, settings_policy, settings_token_name)
-  expect settings: ProtocolSettings = datum.current
-  settings
+  expect ProtocolSettings { params }: ProtocolSettings = datum.current
+  params
 }

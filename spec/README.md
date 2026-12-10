@@ -21,5 +21,6 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Documents
 
-- [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
-  generated project. Replace it with your own protocol's spec.
+- [`backed.md`](backed.md): vesting grants (and, later, crowdfunding).
+- [`giftcard.md`](giftcard.md): the gift-card example shipped with the
+  generated project. Removed once vesting replaces it off-chain.

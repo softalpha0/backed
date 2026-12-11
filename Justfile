@@ -33,6 +33,14 @@ test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
+# --- Frontend (Next.js) ---
+# Its server reads preprod through Demeter: put DEMETER_API_KEY in
+# web/.env.local (see web/.env.example). Long-running: Ctrl-C to stop.
+# Run the website on http://localhost:3000 against preprod.
+frontend:
+    @cd web && if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+    @cd web && npm run dev
+
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'

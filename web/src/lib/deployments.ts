@@ -11,13 +11,16 @@ export const PREPROD: Record<"vaults" | "sales" | "raises" | "grants", Deploymen
     address: "addr_test1wpu3ny693hq8sx05uttt3n9mkswawzs0u365jcdg9a8l4dqcqdt6e",
     policyId: "791993458dc07819f4e2d6b8ccbbb41dd70a0fe4754961a82f4ffab4",
   },
-  sales: null,
+  sales: {
+    address: "addr_test1wpsa5p08j0j77qnrjyd4ph8dd2t4xd6uc23ypz4mpvcazpgl54ffp",
+    policyId: "61da05e793e5ef0263911b50dced6a9753375cc2a2408abb0b31d105",
+  },
   raises: {
-    address: "addr_test1wrp92rwmlhhpmvpcr20qeznywsc88jn420y3md9nj249ekq0xkxhz",
-    policyId: "c2550ddbfdee1db0381a9e0c8a64743073ca7553c91db4b392aa5cd8",
+    address: "addr_test1wppufsu3jfhnkfrg20c2pwwsj6ll98g4jrav0c2z64kxx5qekve45",
+    policyId: "43c4c391926f3b246853f0a0b9d096bff29d1590fac7e142d56c6350",
   },
   grants: {
-    address: "addr_test1wzksv0tjfk4pa592n8qa8m0u0w9564ljj4jjrn4hmp8j88g7j5wle",
-    policyId: "ad063d724daa1ed0aa99c1d3edfc7b8b4d57f2956521ceb7d84f239d",
+    address: "addr_test1wz2zsem69lc007anf6sj8h0xh8exqhprlevrum2p5t2l55gcpvnjs",
+    policyId: "9428677a2ff0f7fbb34ea123dde6b9f2605c23fe583e6d41a2d5fa51",
   },
 };

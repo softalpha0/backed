@@ -353,8 +353,9 @@ None`. Asset `−m.amount`.
 
 **`Finalize { grant_ix }`**: anyone; the lower bound is at or after
 `deadline`; `raised ≥ goal`; the state token is burned. Output `grant_ix` is
-at the `vesting` script address (no stake credential), holds at least
-`total = raised + matched` of the asset, and has the inline datum
+at the `vesting` script address (no stake credential), holds the grant's state
+token and at least `total = raised + matched` of the asset, and has the inline
+datum
 `GrantDatum { grant_id: token_name_from_ref(this UTxO), grantor: creator,
 beneficiary: creator, asset, total, claimed: 0, start: deadline, cliff:
 deadline + vest_cliff, end: deadline + vest_duration, cancellable: False,
@@ -364,6 +365,39 @@ minted (by `CreateGrantFromCrowdfund`, which also fixes the grant's value).
 **`Close`**: the creator's payment credential authorizes; the lower bound is
 at or after `deadline`; `raised = 0` (every backer refunded; `goal > 0`, so it
 was missed); no matching left; the state token is burned.
+
+## Validator `sale` (mint + spend)
+
+Token launch at a fixed price. Parameters: `settings_policy`,
+`settings_token_name`, `vesting_hash`.
+
+Datum (`SaleDatum`): `sale_id`, `creator` (key hash), `sale_policy`,
+`sale_name`, `pay_policy`, `pay_name`, `price_num`, `price_den` (a pay unit
+buys `num/den` sale tokens), `soft_cap`, `hard_cap` (pay units), `start`,
+`end`, `allowlist_root` (optional trie of key hash → cap), `vesting` (optional
+`{cliff, end}`), `fee_bps`, `fee_address`, `raised`, `outstanding` (receipts
+not yet burned), `contributed_root` (trie of key hash → paid, for allowlisted
+sales), `withdrawn`. Only the last four change. `raised` never decreases, so
+the outcome (`raised >= soft_cap`) is fixed once the sale ends.
+
+Mint redeemers: `CreateSale { seed, out_ix }` (one state token named from
+`seed`), `Receipts { sale_id }` (one token name, with that sale's UTxO spent;
+the amount is checked by the spend), `BurnSale` (state tokens only).
+
+| Action | Rules |
+|---|---|
+| `CreateSale` | Not paused. Both assets native, different, not this policy or vesting's. Price and caps positive, `soft_cap <= hard_cap`, `start < end`, `end` in the future. Vesting: `end <= cliff <= vesting.end`, `end < vesting.end`. Counters zero. Fee copied from Settings. Output holds `floor(hard_cap*num/den)` sale tokens and the state token. |
+| `Contribute { amount, allowance }` | Not paused. Within `[start, end)`. `raised + amount <= hard_cap`. Mints `amount` receipts. Pay tokens added. Allowlisted: buyer signs, proves their cap, and total paid stays within it. |
+| `Claim { amount, beneficiary, grant_ix }` | After `end`, soft cap met. Burns `amount` receipts; releases `floor(amount*num/den)` sale tokens. With vesting, they go into a non-cancellable grant from `end`, named after this sale UTxO, holding its state token. |
+| `Refund { amount }` | After `end`, soft cap missed. Burns `amount` receipts; releases `amount` pay tokens. No signature or Settings needed. |
+| `Withdraw { fee_ix }` | After `end`, soft cap met, once, creator signs. Fee on `raised` paid to `fee_address`, tagged `sale_id`. Releases `raised` pay tokens and `floor((hard_cap - raised)*num/den)` sale tokens; the rest stays for buyers. |
+| `Reclaim` | After `end`, soft cap missed, creator signs. Releases all sale tokens; pay tokens stay. |
+| `Close` | After `end`, `outstanding == 0`, creator signs, and a successful sale has been withdrawn. Burns the state token. |
+
+Limitations: one contribution per block per sale. Buyers who claim into vesting
+also pay the vesting fee on each release. A claim into vesting goes through
+`vesting`'s `CreateGrant`, which reads Settings, so it is refused while the
+protocol is paused and takes the fee current at claim time.
 
 ## Transactions
 

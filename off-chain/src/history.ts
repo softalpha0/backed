@@ -91,17 +91,14 @@ export function claimOf(redeemer: PlutusJson): { key: string; entitlement: bigin
   return { key: key.bytes, entitlement: BigInt(entitlement.int) };
 }
 
-/**
- * What each key has claimed from the vault whose state token is `vaultUnit`:
- * a claim records the key's entitlement, so the last claim per key wins.
- */
-export async function fetchClaimed(
+/** The redeemers `scriptHash` was spent with, in transactions that moved `unit`. */
+async function spendRedeemers(
   fetcher: IFetcher,
-  vaultUnit: string,
+  unit: string,
   scriptHash: string,
-): Promise<Amounts> {
-  const claimed: Amounts = new Map();
-  for (const tx of await assetTransactions(fetcher, vaultUnit)) {
+): Promise<PlutusJson[]> {
+  const all: PlutusJson[] = [];
+  for (const tx of await assetTransactions(fetcher, unit)) {
     const redeemers = (await fetcher.get(`txs/${tx.tx_hash}/redeemers`)) as {
       purpose: string;
       script_hash: string;
@@ -112,9 +109,51 @@ export async function fetchClaimed(
       const { json_value } = (await fetcher.get(`scripts/datum/${r.redeemer_data_hash}`)) as {
         json_value: PlutusJson;
       };
-      const claim = claimOf(json_value);
-      if (claim !== null) claimed.set(claim.key, claim.entitlement);
+      all.push(json_value);
     }
   }
+  return all;
+}
+
+/**
+ * What each key has claimed from the vault whose state token is `vaultUnit`:
+ * a claim records the key's entitlement, so the last claim per key wins.
+ */
+export async function fetchClaimed(
+  fetcher: IFetcher,
+  vaultUnit: string,
+  scriptHash: string,
+): Promise<Amounts> {
+  const claimed: Amounts = new Map();
+  for (const redeemer of await spendRedeemers(fetcher, vaultUnit, scriptHash)) {
+    const claim = claimOf(redeemer);
+    if (claim !== null) claimed.set(claim.key, claim.entitlement);
+  }
   return claimed;
+}
+
+/**
+ * The key and amount of an allowlisted `Contribute` (constructor 0 of
+ * `SaleSpendRedeemer`, with `Some` allowance), or null for any other redeemer.
+ */
+export function contributionOf(redeemer: PlutusJson): { key: string; amount: bigint } | null {
+  if (typeof redeemer.constructor !== "number" || redeemer.constructor !== 0) return null;
+  const [amount, allowance] = redeemer.fields ?? [];
+  const key = allowance?.fields?.[0]?.fields?.[0]?.bytes;
+  if (amount?.int === undefined || key === undefined) return null;
+  return { key, amount: BigInt(amount.int) };
+}
+
+/** What each key has paid into the allowlisted sale whose state token is `saleUnit`. */
+export async function fetchPaid(
+  fetcher: IFetcher,
+  saleUnit: string,
+  scriptHash: string,
+): Promise<Amounts> {
+  const paid: Amounts = new Map();
+  for (const redeemer of await spendRedeemers(fetcher, saleUnit, scriptHash)) {
+    const c = contributionOf(redeemer);
+    if (c !== null) paid.set(c.key, (paid.get(c.key) ?? 0n) + c.amount);
+  }
+  return paid;
 }

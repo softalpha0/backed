@@ -10,5 +10,6 @@
 export * from "./campaign.js";
 export * from "./contract.js";
 export * from "./crowdfund.js";
+export * from "./sale.js";
 export * from "./settings.js";
 export * from "./vesting.js";

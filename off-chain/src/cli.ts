@@ -15,6 +15,7 @@ import {
 import { launchSettings } from "./settings.js";
 import { runVaultCommand } from "./vault-cli.js";
 import { runCrowdfundCommand } from "./crowdfund-cli.js";
+import { runSaleCommand } from "./sale-cli.js";
 
 // Runnable entry point for `just dev` / `npm start` and the Settings and gift
 // card commands. It submits real transactions when the blueprint is bundled and
@@ -244,17 +245,20 @@ async function main(): Promise<void> {
       await redeem(args[0]!);
       break;
     default: {
-      if (command.startsWith("vault-") || command.startsWith("crowdfund-")) {
+      if (command.startsWith("vault-") ||
+        command.startsWith("crowdfund-") ||
+        command.startsWith("sale-")) {
         const deployment = loadDeployment();
         if (deployment === null) {
           throw new Error(`No Settings instance (${DEPLOYMENT_FILE} missing). Run settings-init.`);
         }
         if (await runVaultCommand(command, args, requireEnv(), deployment)) break;
         if (await runCrowdfundCommand(command, args, requireEnv(), deployment)) break;
+        if (await runSaleCommand(command, args, requireEnv(), deployment)) break;
       }
       throw new Error(
         `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause | create | redeem | vault-* | crowdfund-*",
+          "Use: status | settings-init | pause | unpause | create | redeem | vault-* | crowdfund-* | sale-*",
       );
     }
   }

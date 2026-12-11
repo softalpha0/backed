@@ -50,6 +50,14 @@ import { findSettingsUtxo, type GiftCardProvider, type SettingsRef } from "./con
  */
 export const PROPOSE_TTL_MS = 180_000;
 
+/**
+ * Lovelace locked with the settings NFT. The library's default (1.5 ada) only
+ * covers its own one-field value; ours carries a fee address, and propose keeps
+ * the input's value while the datum grows to hold a pending copy of the
+ * parameters, so the output must cover that larger datum from the start.
+ */
+export const SETTINGS_LOVELACE = 3_000_000n;
+
 /** The highest fee the on-chain code accepts, in basis points (5%). */
 export const MAX_FEE_BPS = 500;
 
@@ -275,6 +283,7 @@ export async function launchSettings(
     },
     applyAuth: { kind: "key", hash: authKeyHash },
     networkId: networkIdOf(input.network),
+    minUtxoLovelace: SETTINGS_LOVELACE,
   });
   const built = await builder.build(parts, { payer: input.wallet });
   return { built, deployment };

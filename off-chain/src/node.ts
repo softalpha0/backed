@@ -358,15 +358,26 @@ export async function waitUntil(
  * devnet's `just dev`.
  *
  * `ada` is the amount in **ADA** (Yaci's topup unit), not lovelace.
+ *
+ * For a while after the devnet starts, Yaci's faucet intermittently answers
+ * HTTP 500 "Topup failed" without submitting anything, so failures are retried
+ * until `timeoutMs` has passed; then the last error is thrown.
  */
 export async function topupOnDevnet(
   provider: ChainProvider,
   address: string,
   ada: string,
+  timeoutMs = 60_000,
 ): Promise<boolean> {
-  if (provider instanceof YaciProvider) {
-    await provider.addressTopup(address, ada);
-    return true;
+  if (!(provider instanceof YaciProvider)) return false;
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      await provider.addressTopup(address, ada);
+      return true;
+    } catch (err) {
+      if (Date.now() > deadline) throw err;
+      await wait(3000);
+    }
   }
-  return false;
 }

@@ -5,7 +5,7 @@ import { MeshWallet, YaciProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { GiftCardContract, hasBundledBlueprint } from "./contract.js";
-import { resolveNetwork, waitForTx, waitUntil } from "./node.js";
+import { resolveNetwork, topupOnDevnet, waitForTx, waitUntil } from "./node.js";
 import type { BuiltTx } from "@meshsdk/core";
 
 import { launchSettings, ProtocolSettings } from "./settings.js";
@@ -90,9 +90,9 @@ async function poll<T>(
 
     // Fund from the faucet: a small UTxO usable as collateral + large ones to
     // spend. NOTE: Yaci's topup amount is in ADA, not lovelace.
-    await provider.addressTopup(address, "10"); // collateral
-    await provider.addressTopup(address, "10000");
-    await provider.addressTopup(address, "10000");
+    await topupOnDevnet(provider, address, "10"); // collateral
+    await topupOnDevnet(provider, address, "10000");
+    await topupOnDevnet(provider, address, "10000");
     await poll(
       () => provider.fetchAddressUTxOs(address),
       (utxos) => utxos.length >= 3,

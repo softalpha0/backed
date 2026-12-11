@@ -315,6 +315,8 @@ fn validate_finalize(
     grant_address == address.from_script(vesting_hash),
     grant_datum == InlineDatum(grant),
     assets.quantity_of(value, datum.asset_policy, datum.asset_name) >= total,
+    // Without its state token the grant could never be spent.
+    assets.quantity_of(value, vesting_hash, grant_id) == 1,
     assets.quantity_of(tx.mint, vesting_hash, grant_id) == 1,
   }
 }
@@ -1408,6 +1410,22 @@ fn run_finalize(datum: CrowdfundDatum, tx: Transaction) -> Bool {
 
 test success_finalize_by_anyone() {
   run_finalize(met(), finalize_tx(met(), expected_grant(met())))
+}
+
+/// The funds would be locked forever: vesting can only spend an output that
+/// holds its grant's state token.
+fn finalize_into_bare_output() -> Transaction {
+  let grant = expected_grant(met())
+  let bare = Output {
+    ..grant_output(grant),
+    value: assets.from_lovelace(2_000_000)
+      |> assets.add(token_policy, token_name, grant.total),
+  }
+  spend_tx(met(), [bare], finalize_mint(), after_deadline(), [])
+}
+
+test fail_finalize_into_output_without_state_token() fail {
+  run_finalize(met(), finalize_into_bare_output())
 }
 
 test success_finalize_without_matching() {

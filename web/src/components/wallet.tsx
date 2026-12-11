@@ -9,14 +9,17 @@ type Connected = {
   walletId: string;
   address: string;
   balances: Balance[];
-  /** The wallet's CIP-30 API, which builds and signs transactions. */
-  api: TxWallet;
 };
 
 type WalletState = {
   connected: Connected | null;
   connect: (walletId: string) => Promise<void>;
   disconnect: () => void;
+  /**
+   * Enable the connected wallet again and return its CIP-30 API, which builds
+   * and signs one transaction. A stored API can go stale (Lace's does).
+   */
+  freshWallet: () => Promise<TxWallet>;
   error: string | null;
 };
 
@@ -46,7 +49,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         wallet.getChangeAddress(),
         wallet.getBalance(),
       ]);
-      setConnected({ walletId, address, balances, api: wallet.walletInstance as unknown as TxWallet });
+      setConnected({ walletId, address, balances });
     } catch (err) {
       setError(err instanceof Error ? err.message : "The wallet refused to connect.");
     }
@@ -54,8 +57,19 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   const disconnect = useCallback(() => setConnected(null), []);
 
+  const walletId = connected?.walletId;
+  const freshWallet = useCallback(async () => {
+    if (!walletId) throw new Error("Connect a wallet first.");
+    const { BrowserWallet } = await import("@meshsdk/core");
+    const wallet = await BrowserWallet.enable(walletId);
+    if ((await wallet.getNetworkId()) !== 0) {
+      throw new Error("Switch your wallet to the preprod testnet.");
+    }
+    return wallet.walletInstance as unknown as TxWallet;
+  }, [walletId]);
+
   return (
-    <WalletContext.Provider value={{ connected, connect, disconnect, error }}>
+    <WalletContext.Provider value={{ connected, connect, disconnect, freshWallet, error }}>
       {children}
     </WalletContext.Provider>
   );

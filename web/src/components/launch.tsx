@@ -1,14 +1,13 @@
 "use client";
 
-import { deserializeAddress } from "@meshsdk/core";
-import { type Sale, saleReceiptName, saleSucceeded, tokensFor } from "@offchain/sale";
+import { type Sale, saleSucceeded } from "@offchain/sale";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+import { Outcome, SaleActions, useSend, whole } from "@/components/sale-actions";
 import { Balances, Panel, TokenSelect } from "@/components/tabs";
 import { describeUnit, useWallet } from "@/components/wallet";
 import { saleContract } from "@/lib/sales";
-
-type Built = { txHash: string; sign(): Promise<unknown>; submit(): Promise<unknown> };
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const when = (ms: number) => new Date(ms).toLocaleString();
@@ -21,51 +20,10 @@ function fraction(text: string): { num: bigint; den: bigint } {
   return { num: BigInt(match[1] + decimals), den: 10n ** BigInt(decimals.length) };
 }
 
-function whole(text: string, label: string): bigint {
-  if (!/^\d+$/.test(text.trim())) throw new Error(`${label} must be a whole number`);
-  return BigInt(text.trim());
-}
-
 const time = (text: string): number | null => (text ? new Date(text).getTime() : null);
 
-/** Build, have the wallet sign, and submit; report what happened. */
-function useSend(onSent: () => void) {
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<{ error?: string; txHash?: string }>({});
-  const send = async (build: () => Promise<Built>) => {
-    setBusy(true);
-    setStatus({});
-    try {
-      const built = await build();
-      await built.sign();
-      await built.submit();
-      setStatus({ txHash: built.txHash });
-      onSent();
-    } catch (err) {
-      setStatus({ error: message(err) });
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, status, send };
-}
-
-function Outcome({ status }: { status: { error?: string; txHash?: string } }) {
-  if (status.error) return <p className="error notice">{status.error}</p>;
-  if (!status.txHash) return null;
-  return (
-    <p className="notice">
-      Sent.{" "}
-      <a href={`https://preprod.cardanoscan.io/transaction/${status.txHash}`} target="_blank" rel="noreferrer">
-        View transaction
-      </a>
-      . It shows up here after about a minute.
-    </p>
-  );
-}
-
 function CreateForm({ onSent }: { onSent: () => void }) {
-  const { connected } = useWallet();
+  const { connected, freshWallet } = useWallet();
   const { busy, status, send } = useSend(onSent);
 
   const submit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -86,7 +44,7 @@ function CreateForm({ onSent }: { onSent: () => void }) {
       const cliff = time(field("cliff"));
       const vestEnd = time(field("vestEnd"));
       if (cliff !== null && vestEnd === null) throw new Error("A cliff needs a vesting end");
-      const { built } = await saleContract(connected!.api).create({
+      const { built } = await saleContract(await freshWallet()).create({
         saleAsset: asset(saleUnit),
         payAsset: asset(payUnit),
         priceNum: price.num,
@@ -160,31 +118,16 @@ function CreateForm({ onSent }: { onSent: () => void }) {
 }
 
 function SaleCard({ sale, onSent }: { sale: Sale; onSent: () => void }) {
-  const { connected } = useWallet();
-  const { busy, status, send } = useSend(onSent);
-  const [amount, setAmount] = useState("");
   const d = sale.datum;
-  const policy = sale.utxo.output.amount.find((a) => a.unit.endsWith(d.saleId))!.unit.slice(0, 56);
   const unit = (a: { policyId: string; assetName: string }) => a.policyId + a.assetName;
   const now = Date.now();
   const phase = now < d.start ? "upcoming" : now < d.end ? "open" : saleSucceeded(d) ? "succeeded" : "missed";
-  const held = BigInt(
-    connected?.balances.find((b) => b.unit === policy + saleReceiptName(d.saleId))?.quantity ?? 0,
-  );
-  const isCreator = connected !== null && deserializeAddress(connected.address).pubKeyHash === d.creator;
-  const tokensLeft = sale.utxo.output.amount.some((a) => a.unit === unit(d.saleAsset));
-  const contract = () => saleContract(connected!.api);
-
-  const button = (label: string, build: () => Promise<Built>) => (
-    <button type="button" className="button button-small" disabled={busy} onClick={() => void send(build)}>
-      {label}
-    </button>
-  );
 
   return (
     <li className="sale">
       <h3>
-        {describeUnit(unit(d.saleAsset))} <span className="fact">{phase}</span>
+        <Link href={`/sale/${d.saleId}`}>{describeUnit(unit(d.saleAsset))}</Link>{" "}
+        <span className="fact">{phase}</span>
       </h3>
       <p>
         {d.priceDen === 1n ? String(d.priceNum) : `${d.priceNum}/${d.priceDen}`} per{" "}
@@ -196,33 +139,7 @@ function SaleCard({ sale, onSent }: { sale: Sale; onSent: () => void }) {
         {d.vesting && ` · vests until ${when(d.vesting.end)}`}
         {d.allowlistRoot && " · allowlist only (contribute with the CLI)"}
       </p>
-      {held > 0n && (
-        <p className="hint">
-          You hold {String(held)} receipts
-          {phase === "succeeded" && `, worth ${tokensFor(d, held)} tokens`}.
-        </p>
-      )}
-      {connected && (
-        <div className="sale-actions">
-          {phase === "open" && !d.allowlistRoot && (
-            <>
-              <input
-                aria-label="Amount to contribute"
-                inputMode="numeric"
-                placeholder="Amount"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-              />
-              {button("Contribute", async () => contract().contribute(d.saleId, whole(amount, "Amount"), null))}
-            </>
-          )}
-          {phase === "succeeded" && held > 0n && button("Claim", () => contract().claim(d.saleId, held))}
-          {phase === "missed" && held > 0n && button("Refund", () => contract().refund(d.saleId, held))}
-          {phase === "succeeded" && isCreator && !d.withdrawn && button("Withdraw proceeds", () => contract().withdraw(d.saleId))}
-          {phase === "missed" && isCreator && tokensLeft && button("Reclaim tokens", () => contract().reclaim(d.saleId))}
-        </div>
-      )}
-      <Outcome status={status} />
+      <SaleActions sale={sale} onSent={onSent} />
     </li>
   );
 }

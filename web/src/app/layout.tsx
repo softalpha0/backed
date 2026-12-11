@@ -21,6 +21,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             Backed
           </Link>
           <nav>
+            <Link href="/explore">Explore</Link>
             <Link href="/#products">Products</Link>
             <Link href="/#how">How it works</Link>
             <Link href="/app" className="button button-small">

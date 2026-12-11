@@ -516,3 +516,42 @@ select:focus {
   gap: 8px;
   margin-top: 10px;
 }
+
+.progress {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.progress div {
+  height: 100%;
+  background: var(--accent);
+}
+
+.explore-group {
+  margin-top: 40px;
+}
+
+.explore-group h2 {
+  margin-bottom: 16px;
+}
+
+.explore-card {
+  min-height: 0;
+  padding: 28px;
+}
+
+.amounts {
+  margin: 0;
+}
+
+.amounts div {
+  display: flex;
+  justify-content: space-between;
+}
+
+.amounts dd {
+  margin: 0;
+  font-weight: 600;
+}

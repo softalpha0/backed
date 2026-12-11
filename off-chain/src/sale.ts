@@ -282,6 +282,27 @@ export class SaleContract {
     return { utxo, datum: decodeSaleDatum(utxo.output.plutusData!, this.networkId) };
   }
 
+  /** Every sale on chain, newest end first. */
+  async listSales(): Promise<Sale[]> {
+    const utxos = await this.input.provider.fetchAddressUTxOs(this.script.address);
+    const sales: Sale[] = [];
+    for (const utxo of utxos) {
+      if (utxo.output.plutusData === undefined) continue;
+      // Anyone can send anything to the address: only a UTxO whose datum names
+      // a state token it holds is a sale.
+      let datum: SaleDatum;
+      try {
+        datum = decodeSaleDatum(utxo.output.plutusData, this.networkId);
+      } catch {
+        continue;
+      }
+      if (utxo.output.amount.some((a) => a.unit === this.policyId + datum.saleId)) {
+        sales.push({ utxo, datum });
+      }
+    }
+    return sales.sort((a, b) => b.datum.end - a.datum.end);
+  }
+
   private async settingsUtxo(): Promise<UTxO> {
     const utxo = await findSettingsUtxo(this.input.provider, this.input.settings);
     if (utxo === undefined) {

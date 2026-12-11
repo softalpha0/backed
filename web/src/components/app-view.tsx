@@ -3,7 +3,8 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { PREPROD } from "@/lib/deployments";
-import { CampaignsTab, LaunchTab, RaiseTab, VestTab } from "@/components/tabs";
+import { LaunchTab } from "@/components/launch";
+import { CampaignsTab, RaiseTab, VestTab } from "@/components/tabs";
 import { WalletButton, WalletProvider } from "@/components/wallet";
 
 const TABS = [

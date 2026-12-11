@@ -16,6 +16,8 @@ import { launchSettings } from "./settings.js";
 import { runVaultCommand } from "./vault-cli.js";
 import { runCrowdfundCommand } from "./crowdfund-cli.js";
 import { runSaleCommand } from "./sale-cli.js";
+import { chainTime } from "./settings.js";
+import { mintTestToken } from "./test-token.js";
 
 // Runnable entry point for `just dev` / `npm start` and the Settings and gift
 // card commands. It submits real transactions when the blueprint is bundled and
@@ -209,6 +211,29 @@ async function redeem(createTxHash: string): Promise<void> {
   console.log(`  tx: ${txHash}`);
 }
 
+async function mintTestTokenCommand(name: string, amount: string): Promise<void> {
+  const env = requireEnv();
+  if (env.network !== "preprod" || env.provider.kind !== "blockfrost") {
+    throw new Error("mint-test-token runs on preprod only (CARDANO_NETWORK=preprod, no INDEXER_URL)");
+  }
+  const { wallet, provider } = await createWalletFromEnv(env);
+  const network = await resolveNetwork(env, provider);
+  const { built, unit } = await mintTestToken({
+    provider,
+    network,
+    wallet,
+    name,
+    amount: BigInt(amount),
+    now: await chainTime(provider),
+  });
+  await built.sign();
+  await built.submit();
+  await waitForTx(provider, built.txHash, await wallet.getChangeAddress());
+  console.log(`Minted ${amount} ${name}.`);
+  console.log(`  unit: ${unit}`);
+  console.log(`  tx: ${built.txHash}`);
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
 
@@ -224,6 +249,11 @@ async function main(): Promise<void> {
         throw new Error("usage: settings-init [applyDelayMs] [feeBps]");
       }
       await settingsInit(delay, feeBps);
+      break;
+    }
+    case "mint-test-token": {
+      if (args.length < 2) throw new Error("usage: mint-test-token <name> <amount>");
+      await mintTestTokenCommand(args[0]!, args[1]!);
       break;
     }
     case "pause":
@@ -258,7 +288,7 @@ async function main(): Promise<void> {
       }
       throw new Error(
         `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause | create | redeem | vault-* | crowdfund-* | sale-*",
+          "Use: status | settings-init | pause | unpause | create | redeem | mint-test-token | vault-* | crowdfund-* | sale-*",
       );
     }
   }

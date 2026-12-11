@@ -487,3 +487,32 @@ select:focus {
     display: none;
   }
 }
+
+.sales {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.sales .sale {
+  border-top: 1px solid var(--line);
+  padding: 20px 0;
+}
+
+.sales h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 22px;
+}
+
+.sales p {
+  margin: 6px 0;
+}
+
+.sale-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}

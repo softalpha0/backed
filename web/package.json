@@ -3,8 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "predev": "node scripts/prepare-off-chain.mjs",
+    "dev": "next dev --webpack",
+    "prebuild": "node scripts/prepare-off-chain.mjs",
+    "build": "next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit"
   },
@@ -12,6 +14,7 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@contracts-library/meshjs": "0.2.0",
     "@meshsdk/core": "2.0.1",
     "next": "16.5.1",
     "react": "19.3.1",

@@ -1,10 +1,17 @@
 "use client";
 
+import type { TxWallet } from "@meshsdk/core";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 
 export type Balance = { unit: string; quantity: string };
 
-type Connected = { walletId: string; address: string; balances: Balance[] };
+type Connected = {
+  walletId: string;
+  address: string;
+  balances: Balance[];
+  /** The wallet's CIP-30 API, which builds and signs transactions. */
+  api: TxWallet;
+};
 
 type WalletState = {
   connected: Connected | null;
@@ -39,7 +46,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         wallet.getChangeAddress(),
         wallet.getBalance(),
       ]);
-      setConnected({ walletId, address, balances });
+      setConnected({ walletId, address, balances, api: wallet.walletInstance as unknown as TxWallet });
     } catch (err) {
       setError(err instanceof Error ? err.message : "The wallet refused to connect.");
     }

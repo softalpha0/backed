@@ -6,7 +6,7 @@ type TabProps = { deployed: boolean };
 
 const NOT_DEPLOYED = "This contract isn't on preprod yet. You can fill in the form, but nothing can be sent.";
 
-function TokenSelect({ name, label }: { name: string; label: string }) {
+export function TokenSelect({ name, label }: { name: string; label: string }) {
   const { connected } = useWallet();
   const tokens = connected?.balances.filter((b) => b.unit !== "lovelace") ?? [];
   return (
@@ -40,7 +40,7 @@ function Submit({ deployed, children }: { deployed: boolean; children: string })
   );
 }
 
-function Panel({ title, text, children }: { title: string; text: string; children: React.ReactNode }) {
+export function Panel({ title, text, children }: { title: string; text: string; children: React.ReactNode }) {
   return (
     <section className="panel">
       <h2>{title}</h2>
@@ -50,7 +50,7 @@ function Panel({ title, text, children }: { title: string; text: string; childre
   );
 }
 
-function Balances() {
+export function Balances() {
   const { connected } = useWallet();
   return (
     <Panel title="Your wallet" text="What the connected wallet holds on preprod.">
@@ -80,43 +80,6 @@ function Listing({ title }: { title: string }) {
 
 // Forms don't submit yet: the transactions are wired in once the contracts are deployed.
 const hold = (e: React.FormEvent) => e.preventDefault();
-
-export function LaunchTab({ deployed }: TabProps) {
-  return (
-    <div className="panel-grid">
-      <div>
-        <Panel title="Start a sale" text="Offer a token at a fixed price for a set window.">
-          <form onSubmit={hold}>
-            <TokenSelect name="token" label="Token for sale" />
-            <label>
-              Amount for sale
-              <input name="amount" type="number" min="1" step="1" />
-            </label>
-            <label>
-              Payment token
-              <input name="payment" placeholder="Policy id and name, in hex" />
-            </label>
-            <label>
-              Price per token
-              <input name="price" type="number" min="0" step="any" />
-            </label>
-            <label>
-              Opens
-              <input name="start" type="datetime-local" />
-            </label>
-            <label>
-              Closes
-              <input name="end" type="datetime-local" />
-            </label>
-            <Submit deployed={deployed}>Start sale</Submit>
-          </form>
-        </Panel>
-        <Listing title="Sales" />
-      </div>
-      <Balances />
-    </div>
-  );
-}
 
 export function CampaignsTab({ deployed }: TabProps) {
   return (

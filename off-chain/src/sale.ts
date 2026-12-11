@@ -9,9 +9,11 @@ import {
   mConStr1,
   mConStr2,
   mConStr3,
+  minCoin,
   mint,
   networkConfig,
   output,
+  type OutputParams,
   referenceInput,
   resolveScriptHash,
   scriptAddress,
@@ -239,6 +241,12 @@ export function saleScript(
 /** A sale UTxO and its decoded datum. */
 export type Sale = { utxo: UTxO; datum: SaleDatum };
 
+/**
+ * Ada locked with a new sale. Its UTxO needs more as it takes in payments, and
+ * the buffer covers that without asking each buyer to add some.
+ */
+export const SALE_LOVELACE = 5_000_000n;
+
 const SALE = "sale";
 const GRANT = "grant";
 const FEE = "fee";
@@ -335,6 +343,21 @@ export class SaleContract {
     return window;
   }
 
+  /**
+   * An output holding at least `floor` lovelace, and more if the ledger's
+   * minimum for its size is higher. The wallet pays any difference.
+   */
+  private async scriptOutput(
+    params: Omit<OutputParams, "value">,
+    assets: Record<string, bigint>,
+    floor: bigint,
+  ) {
+    const { coinsPerUtxoSize } = await this.input.provider.fetchProtocolParameters(Number.NaN); // latest
+    const min = minCoin(output({ ...params, value: assets }), { coinsPerUtxoSize });
+    return output({ ...params, value: { ...assets, lovelace: min > floor ? min : floor } });
+  }
+
+  /** The sale's next UTxO: never less ada than before, topped up as needed. */
   private continuing(sale: Sale, datum: SaleDatum, deltas: [Asset, bigint][]) {
     const value: Record<string, bigint> = {};
     for (const { unit, quantity } of sale.utxo.output.amount) {
@@ -345,12 +368,16 @@ export class SaleContract {
       value[unit] = (value[unit] ?? 0n) + delta;
       if (value[unit] === 0n) delete value[unit];
     }
-    return output({
-      label: SALE,
-      address: sale.utxo.output.address,
-      value,
-      datum: { type: "inline", data: saleDatumToData(datum) },
-    });
+    const { lovelace = 0n, ...assets } = value;
+    return this.scriptOutput(
+      {
+        label: SALE,
+        address: sale.utxo.output.address,
+        datum: { type: "inline", data: saleDatumToData(datum) },
+      },
+      assets,
+      lovelace,
+    );
   }
 
   private spendSale(sale: Sale, redeemer: Data) {
@@ -404,15 +431,15 @@ export class SaleContract {
           redeemer: { data: (tx) => createSaleRedeemer(seedRef, tx.output(SALE)) },
           assets: { [saleId]: 1n },
         }),
-        output({
-          label: SALE,
-          address: this.script.address,
-          value: {
-            [this.policyId + saleId]: 1n,
-            [unitOf(p.saleAsset)]: tokensFor(p, p.hardCap),
+        await this.scriptOutput(
+          {
+            label: SALE,
+            address: this.script.address,
+            datum: { type: "inline", data: saleDatumToData(datum) },
           },
-          datum: { type: "inline", data: saleDatumToData(datum) },
-        }),
+          { [this.policyId + saleId]: 1n, [unitOf(p.saleAsset)]: tokensFor(p, p.hardCap) },
+          SALE_LOVELACE,
+        ),
         referenceInput({ utxo: settings.utxo }),
         validity({ from, until }),
       ],
@@ -451,7 +478,7 @@ export class SaleContract {
     return this.builder.build(
       [
         this.spendSale(sale, saleContributeRedeemer(amount, allowance)),
-        this.continuing(
+        await this.continuing(
           sale,
           {
             ...d,
@@ -488,7 +515,7 @@ export class SaleContract {
     const { from, until } = await this.afterEnd(d, now);
     const { changeAddress } = await this.builder.readPayer(this.input.wallet);
     const owed = tokensFor(d, amount);
-    const next = this.continuing(sale, { ...d, outstanding: d.outstanding - amount }, [
+    const next = await this.continuing(sale, { ...d, outstanding: d.outstanding - amount }, [
       [d.saleAsset, -owed],
     ]);
     if (d.vesting === null || owed === 0n) {
@@ -556,7 +583,7 @@ export class SaleContract {
     return this.builder.build(
       [
         this.spendSale(sale, saleRefundRedeemer(amount)),
-        this.continuing(sale, { ...d, outstanding: d.outstanding - amount }, [
+        await this.continuing(sale, { ...d, outstanding: d.outstanding - amount }, [
           [d.payAsset, -amount],
         ]),
         this.receipts(saleId, -amount),
@@ -582,7 +609,7 @@ export class SaleContract {
           script: this.plutus,
           redeemer: { data: (tx) => saleWithdrawRedeemer(fee > 0n ? tx.output(FEE) : 0) },
         }),
-        this.continuing(sale, { ...d, withdrawn: true }, [
+        await this.continuing(sale, { ...d, withdrawn: true }, [
           [d.payAsset, -d.raised],
           [d.saleAsset, -unsold],
         ]),
@@ -617,7 +644,7 @@ export class SaleContract {
     return this.builder.build(
       [
         this.spendSale(sale, saleReclaimRedeemer()),
-        this.continuing(sale, d, [[d.saleAsset, -held]]),
+        await this.continuing(sale, d, [[d.saleAsset, -held]]),
         await this.creatorGuard(d),
         validity({ from, until }),
       ],

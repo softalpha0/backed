@@ -1,6 +1,6 @@
 import "server-only";
 
-import { demeterBase, demeterFetch } from "@/lib/demeter";
+import { demeterBase, demeterFetch, type Demeter } from "@/lib/demeter";
 import { PREPROD, type Deployment } from "@/lib/deployments";
 
 export type Stats = {
@@ -17,7 +17,7 @@ type Utxo = { amount: { unit: string; quantity: string }[] };
 const MAX_PAGES = 20;
 
 /** The live instances at a deployment, or null if they can't all be read. */
-async function readInstances(base: URL, d: Deployment): Promise<Utxo[] | null> {
+async function readInstances(base: Demeter, d: Deployment): Promise<Utxo[] | null> {
   const instances: Utxo[] = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     const res = await demeterFetch(base, `addresses/${d.address}/utxos?count=100&page=${page}`);

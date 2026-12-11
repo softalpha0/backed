@@ -29,9 +29,10 @@ export * from "./history.js";
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof NETWORK_IDS;
 
-// Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
-const demeterUrl = (network: Network, apiKey: string) =>
-  `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
+// Demeter's Blockfrost-compatible API. The key goes in a header; DEMETER_URL
+// overrides the endpoint.
+const demeterUrl = (network: Network) =>
+  (process.env.DEMETER_URL ?? "").trim() || `https://cardano-${network}.blockfrost-m1.dmtr.host`;
 
 // How this project reaches the chain. The choice is driven entirely by the
 // shared ../.env, which is the cardano-init interface contract's connection
@@ -46,7 +47,7 @@ export type ChainProvider = BlockfrostProvider | YaciProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
-  | { kind: "blockfrost"; url: string };
+  | { kind: "blockfrost"; url: string; apiKey: string };
 
 export type GiftCardEnv = {
   network: Network;
@@ -95,7 +96,8 @@ export function loadEnv(
     if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
     provider = {
       kind: "blockfrost",
-      url: demeterUrl(network in NETWORK_IDS ? network : "preview", apiKey),
+      url: demeterUrl(network in NETWORK_IDS ? network : "preview"),
+      apiKey,
     };
   }
 
@@ -122,8 +124,13 @@ export function createProvider(config: ProviderConfig): ChainProvider {
       ? new YaciProvider(config.url, config.adminUrl)
       : new YaciProvider(config.url);
   }
-  // A URL (not a project id) selects Mesh's custom-endpoint mode.
-  return new BlockfrostProvider(config.url);
+  // A URL (not a project id) selects Mesh's custom-endpoint mode, which sends
+  // no key. Mesh (pinned) offers no option for one there, so the header is set
+  // on the provider's HTTP client; node.test.ts checks it is sent.
+  const provider = new BlockfrostProvider(config.url);
+  (provider as unknown as { _axiosInstance: { defaults: { headers: { common: Record<string, string> } } } })
+    ._axiosInstance.defaults.headers.common["project_id"] = config.apiKey;
+  return provider;
 }
 
 /**
